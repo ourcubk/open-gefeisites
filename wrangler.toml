@@ -1,0 +1,32 @@
+name = "open-gefeisites"
+main = "src/index.ts"
+compatibility_date = "2026-08-15"
+compatibility_flags = ["nodejs_compat"]
+
+# 一个 Worker 承载所有网站：按 Host 路由站点；/admin 是后台，/mcp 是 MCP 端点。
+[vars]
+# 后台访问地址路径前缀（可改名，对应日志里「换后台地址」）
+ADMIN_PATH = "/admin"
+# 预览独立源（沙箱隔离）；留空时用当前请求的 origin + /__preview
+PREVIEW_ORIGIN = ""
+# 默认主域名（workers.dev 或自定义域）
+DEFAULT_DOMAIN = ""
+# 引擎版本（get_guide 开头会写明）
+ENGINE_VERSION = "0.1.0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "open-gefeisites"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "00000000000000000000000000000000"
+
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "open-gefeisites-assets"
+
+[observability]
+enabled = true

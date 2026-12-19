@@ -329,6 +329,7 @@ defineTool({
     kind: { type: 'string', description: 'page / post / tool / game / legal，默认 page' },
     format: { type: 'string', description: 'html / md，默认 html' },
     content: { type: 'object', description: '结构化 content JSON' },
+    lang: { type: 'string', description: '可选：页面语言代码（多语言站用，等同 content.lang；空 = 默认语言）' },
     status: { type: 'string', description: 'draft / ready / offline；默认 draft，传 ready 表示可发布' },
   }, ['site', 'path']),
   async handler(args, ctx) {
@@ -343,6 +344,9 @@ defineTool({
     const validKinds = ['page', 'post', 'tool', 'game', 'legal'];
     if (!validKinds.includes(realKind)) throw new ToolError('bad_input', `页面类型 ${kind} 不支持`, `可选：${validKinds.join(' / ')}（也接受 article/blog 别名→post）`);
     const content = objectArg(args.content) ?? {};
+    // P4: 顶层 lang 参数 → content.lang（多语言站页面归属；空串/不传 = 默认语言）
+    const langArg = optionalString(args, 'lang');
+    if (langArg) content.lang = langArg;
     // 宽容：content.html 作为正文；content.md 或 md 字段作为 Markdown 正文
     let bodyArg: string | undefined = args.body !== undefined ? optionalString(args, 'body') : undefined;
     let fmtArg = optionalString(args, 'format');
@@ -565,6 +569,7 @@ defineTool({
     const res = await publishSite(ctx.env, site, ctx.actor);
     return {
       site_id: site.id, domain: site.domain, published: true, version: res.version, summary: res.summary,
+      unchanged: (res as { unchanged?: boolean }).unchanged === true,
       warnings: res.warnings, next: `发布成功：https://${site.domain}/（版本 v${res.version}）。用 preview 可在预览源检查，用 rollback 可回滚。`,
     };
   },
@@ -622,10 +627,24 @@ defineTool({
     const site = await siteOf(args, ctx);
     const path = normalizePath(requireString(args, 'path'));
     const content = optionalString(args, 'content');
-    if (content.length > 5 * 1024 * 1024) throw new ToolError('bad_input', '单个素材上限 5MB');
-    const ct = optionalString(args, 'content_type') || guessContentType(path);
+    const rawBytes = new TextEncoder().encode(content).length;
+    const ctRaw = optionalString(args, 'content_type') || guessContentType(path);
+    const v = validateAsset(path, ctRaw, rawBytes);
+    if (!v.ok) throw new ToolError('bad_input', v.reason ?? '素材不合法', '支持图片/文本/字体/PDF/音视频，单文件 ≤10MB。');
+    const ct = v.contentType;
     await ctx.env.R2.put(assetKey(site.id, path), content, { httpMetadata: { contentType: ct } });
-    return { site_id: site.id, path, url: `/assets/${site.id}${path}`, bytes: content.length, content_type: ct };
+    const meta: Record<string, number> = {};
+    if (ct.startsWith('image/') && ct !== 'image/svg+xml') {
+      // 字节可能不是 8bit，简化：按 latin1 取头部
+      const bin = new Uint8Array(rawBytes);
+      for (let i = 0; i < content.length && i < rawBytes; i++) bin[i] = content.charCodeAt(i) & 0xff;
+      const sz = imageSize(bin);
+      if (sz) { meta.width = sz.width; meta.height = sz.height; }
+    }
+    const now = nowIso();
+    await ctx.env.DB.prepare('INSERT INTO site_assets (id, site_id, path, key, content_type, bytes, meta, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(site_id, path) DO UPDATE SET key=excluded.key, content_type=excluded.content_type, bytes=excluded.bytes, meta=excluded.meta, updated_at=excluded.updated_at')
+      .bind(uid('ast'), site.id, path, assetKey(site.id, path), ct, rawBytes, JSON.stringify(meta), now, now).run().catch(() => {});
+    return { site_id: site.id, path, url: `/_assets/${assetKey(site.id, path)}`, bytes: rawBytes, content_type: ct, ...meta };
   },
 });
 
@@ -655,6 +674,7 @@ defineTool({
     const site = await siteOf(args, ctx);
     const path = normalizePath(requireString(args, 'path'));
     await ctx.env.R2.delete(assetKey(site.id, path));
+    await ctx.env.DB.prepare('DELETE FROM site_assets WHERE site_id = ? AND path = ?').bind(site.id, path).run().catch(() => {});
     return { site_id: site.id, path, deleted: true };
   },
 });
@@ -808,9 +828,58 @@ defineTool({
   },
 });
 
-// 素材键
+// 素材键（P3：R2 素材存储 + site_assets 表 + content-type 白名单/大小校验 + 图片宽高）
+const ASSET_TYPES: Record<string, string> = {
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
+  '.ico': 'image/x-icon', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.html': 'text/html; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.pdf': 'application/pdf', '.woff2': 'font/woff2', '.woff': 'font/woff',
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm',
+};
+const ASSET_MAX_BYTES = 10 * 1024 * 1024;
+
 function assetKey(siteId: string, path: string): string {
   return `assets/${siteId}${path}`;
+}
+
+export function guessAssetType(path: string): string {
+  const p = path.toLowerCase();
+  for (const [ext, ct] of Object.entries(ASSET_TYPES)) if (p.endsWith(ext)) return ct;
+  return 'application/octet-stream';
+}
+
+export function validateAsset(path: string, contentType: string, bytes: number): { ok: boolean; reason?: string; contentType: string } {
+  const ct = (contentType || guessAssetType(path)).toLowerCase();
+  const allowed = ['image/', 'text/', 'font/', 'audio/', 'video/', 'application/pdf', 'application/json', 'application/javascript', 'application/octet-stream', 'image/x-icon'];
+  if (!allowed.some((a) => ct.startsWith(a))) return { ok: false, reason: `content-type ${ct} 不在白名单（图片/文本/字体/音视频/PDF/JSON/JS）`, contentType: ct };
+  const limit = bytes > ASSET_MAX_BYTES ? ASSET_MAX_BYTES : ASSET_MAX_BYTES;
+  if (bytes > limit) return { ok: false, reason: `素材太大：${(bytes / 1024 / 1024).toFixed(1)}MB，上限 ${(limit / 1024 / 1024).toFixed(0)}MB`, contentType: ct };
+  return { ok: true, contentType: ct };
+}
+
+/** P3: 读取图片像素宽高（PNG/JPEG/GIF/WEBP 头部） */
+export function imageSize(bytes: Uint8Array): { width: number; height: number } | null {
+  try {
+    if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset);
+      return { width: dv.getUint32(16), height: dv.getUint32(20) };
+    }
+    if (bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+      return { width: bytes[6] | (bytes[7] << 8), height: bytes[8] | (bytes[9] << 8) };
+    }
+    if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+      let i = 2;
+      while (i + 9 < bytes.length) {
+        if (bytes[i] !== 0xff) { i++; continue; }
+        const marker = bytes[i + 1];
+        const len = (bytes[i + 2] << 8) + bytes[i + 3];
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { height: (bytes[i + 5] << 8) + bytes[i + 6], width: (bytes[i + 7] << 8) + bytes[i + 8] };
+        }
+        i += 2 + len;
+      }
+    }
+  } catch { /* ignore */ }
+  return null;
 }
 function guessContentType(path: string): string {
   const p = path.toLowerCase();
@@ -866,3 +935,8 @@ ul, ol { padding-left: 1.4em; }
 document.documentElement.classList.add('js');
 `,
 };
+
+// P1–P12 工具注册（在文件末尾导入避免循环依赖）
+import { registerFeatureTools } from './feat';
+registerFeatureTools();
+export function registerAllFeatureTools(): void { registerFeatureTools(); }

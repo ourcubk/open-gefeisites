@@ -12,7 +12,19 @@ PREVIEW_ORIGIN = ""
 # 默认主域名（workers.dev 或自定义域）
 DEFAULT_DOMAIN = ""
 # 引擎版本（get_guide 开头会写明）
-ENGINE_VERSION = "0.1.0"
+ENGINE_VERSION = "0.2.0"
+
+# 定时任务（P8/P10/P13）：整点跑一次 IndexNow 补推 + 实验自动倒量；UTC 01:00 额外巡检与周报
+[triggers]
+crons = ["0 * * * *"]
+
+# 可选：访客数据 Durable Object 绑定（P10）；不绑定时 site_store_verify 按 D1 核对
+# [[durable_objects.bindings]]
+# name = "SITE_STORE"
+# class_name = "SiteStore"
+# [[migrations]]
+# tag = "v1"
+# new_classes = ["SiteStore"]
 
 [[d1_databases]]
 binding = "DB"

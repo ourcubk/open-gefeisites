@@ -1,0 +1,18 @@
+# open-gefeisites 本地/预览模式（P12 自托管可选）
+# 说明：核心仍以 Cloudflare Workers 为运行模型（D1/KV/R2）。
+# 此 compose 用 wrangler dev --local（miniflare：本地 D1/KV/R2）起一个预览 Worker，
+# 用于本地开发与验收，不是把引擎迁移到 Node 服务器（存储接口仍走 Workers 绑定）。
+services:
+  open-gefeisites:
+    image: node:22-bookworm
+    working_dir: /app
+    command: sh -lc "npm ci && npx wrangler dev --ip 0.0.0.0 --port 8787"
+    ports:
+      - "8787:8787"
+    volumes:
+      - .:/app
+    environment:
+      - WRANGLER_SEND_METRICS=false
+      - ADMIN_PASSWORD=open-gefeisites-dev-password
+      - ALLOW_DEV_TOKEN=true
+    restart: unless-stopped

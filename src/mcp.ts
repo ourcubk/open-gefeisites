@@ -4,8 +4,10 @@ import type { Env, Permission } from './types';
 import { ToolError, sha256Hex } from './types';
 import { allTools, getTool, hasPermission, type ToolCallContext } from './tools/base';
 import type { ToolDef } from './tools/base';
-// 副作用导入：注册全部工具
+// 副作用导入：注册全部工具（v0.1 基础工具 + P1–P12 扩展）
 import './tools/index';
+import { registerAllFeatureTools } from './tools/index';
+registerAllFeatureTools();
 
 type JsonRpcId = string | number | null;
 
@@ -125,7 +127,7 @@ export function createMcpApp() {
         return rpcResult(id, {
           protocolVersion: proto,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'open-gefeisites', version: c.env.ENGINE_VERSION ?? '0.1.0' },
+          serverInfo: { name: 'open-gefeisites', version: c.env.ENGINE_VERSION ?? '0.2.0' },
           instructions: '你是建站助手：先读 get_guide("start")；所有写操作都会体检，publish 前调用 check。',
         });
       }

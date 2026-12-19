@@ -1,5 +1,6 @@
 -- open-gefeisites v0.1 初始表结构
 -- 约定：DATETIME 字段存 ISO8601 字符串；布尔用 INTEGER 0/1；JSON 字段存 TEXT。
+-- v0.2 增量表见 migrations/0002_v02.sql（只加表，可重复执行）。
 
 CREATE TABLE IF NOT EXISTS sites (
   id TEXT PRIMARY KEY,

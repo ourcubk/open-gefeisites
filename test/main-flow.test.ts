@@ -40,7 +40,7 @@ describe('MCP 基础协议', () => {
   it('get_guide 返回目录和分段内容', async () => {
     const cat = await callTool('get_guide', {});
     expect(cat.ok).toBe(true);
-    expect(cat.data.segments.length).toBe(7);
+    expect(cat.data.segments.length).toBe(10);
     const seg = await callTool('get_guide', { guide: 'start' });
     expect(seg.data.content).toContain('create_site');
     const bad = await callTool('get_guide', { guide: 'nope' });
@@ -149,10 +149,15 @@ describe('建站主干链路', () => {
     expect(md.status).toBe(200);
     expect(await md.text()).toContain('# 关于');
 
-    // 再发布一次 → v2
+    // 内容没变时再发布 → 幂等（返回当前版本 v1，不新建版本；roadmap P2 验收）
     const pub2 = await callTool('publish', { site: siteId });
-    expect(pub2.data.version).toBe(2);
+    expect(pub2.data.version).toBe(1);
     expect(pub2.data.summary).toBeTruthy();
+    // 改一页后再发布 → 递增到 v2，summary 能看出改了什么
+    await callTool('page_edit', { site: siteId, path: '/about', title: '关于 v2', description: '关于页面描述', body: '<h1>关于我们</h1><p>介绍文字 v2。</p>' });
+    const pub3 = await callTool('publish', { site: siteId });
+    expect(pub3.data.version).toBe(2);
+    expect(pub3.data.summary).toContain('修改');
   });
 
   it('访问未发布站点返回 404', async () => {

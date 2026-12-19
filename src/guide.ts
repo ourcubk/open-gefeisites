@@ -59,8 +59,33 @@ settings 可用键（全部可选，未写用默认值）：
 - robots_extra：追加到 robots.txt 的规则（不能给所有爬虫 Disallow: /）
 - verify_files：{ "/google123.html": "google-site-verification: …" }
 - redirects：{ "/old": "/new" 或 { "to": "/new", "status": 301 } }
-- gone_paths：["/old"] → 返回 410
-- not_found_description：404 页描述
+- gone_paths：["/old", "/dir/*"] → 返回 410（sitemap/llms 也不列）
+- not_found_description：404 / 410 页描述（最多 300 字，可用 {{ site.name }} 等）
+- ads_txt：/ads.txt 内容（最多 512KB，用 ads_txt_put 分段写）；ads_txt_redirect：301 到联盟托管地址
+- indexnow：true 时发布后自动推 IndexNow（Bing/Yandex/Naver）
+- indexnow_visitor：false 时不在访客浏览器补推（默认 true）
+- languages：[{ code, mode: 'subdir'|'subdomain'|'domain', host?, path?, default?, name? }] 多语言（hreflang/sitemap/切换）
+- pwa：{ name, short_name, theme_color, background_color } 或 true → manifest + theme-color + apple-touch-icon
+- notify：通知渠道数组 [{ type: 'feishu'|'dingtalk'|'wecom'|'slack'|'discord'|'telegram'|'bark'|'webhook', url|token, events? }]
+- security_headers / response_headers：{ path: '*', headers: { 'X-Content-Type-Options': 'nosniff', ... } }（按路径加安全响应头）
+- vapid_public / vapid_private：浏览器推送 VAPID 密钥（每站生成）
+- media_host：false 时不用 img.<域名> 图片桶；other_domains：其它域名数组（最多 5，301 到主域名）；other_domains_redirect：all|move
+- stealth：off | normal | strict（stealth 名称映射层）；gf_global：false 时去掉旧全局名
+- maintenance：维护模式提示；stats：{ enabled, provider } 访问统计；analytics：统计适配器
+- newsletter：{ enabled, provider } 邮件订阅；mail：{ from, provider, key, reply_to, topics } 发信
+- comments：open | moderated | off；share：{ title, text } 分享默认文案
+- payments：['stripe','paypal','custom'] 收款方式开关；stripe / paypal / custom_pay：收款账号
+- plans：订阅套餐数组；products：积分包数组（含 expire_days / guest）；credits：{ free_per_day, signup_bonus, checkin_credits, checkin_schedule, order, unit, spend_max }
+- free_per_day：每日免费积分（兼容旧写法）；free_block_countries：停发免费额度的国家代码数组
+- ai：AI 全局配置（provider/endpoint/key/model/moderation/concurrency）；accounts：访客账号开关 { google, email }
+- members：会员配置补充；promo：站内互推 { slots }；share_record：分享预览按访客记录换文案/图
+- experiments：实验开关/默认；growth：增长开关；feature_flags：任意布尔开关
+- launch_checklist：上线清单打勾状态；robots_mode：robots 模式；mail_domain / mail_auto：发信域名与自动开通状态
+- contact_email：联系邮箱；tickets：{ email_notify } 工单邮件；inbox：来信收件箱配置
+- domain_change：{ from, to, at } 换域名记录；sticky_notes：内部备注；member_daily_checked_at：日期口径
+- www_policy：www 相关补充；share_record_defaults：分享预览默认文案/图（share_record 缺省）
+- verify_files 仍是最推荐写法：{ "/googleXXXX.html": "google-site-verification: …", "/BingSiteAuth.xml": "…", "/naverXXXX.html": "…", "/.well-known/security.txt": "…" }
+- 另有 verify 相关：/apple-app-site-association、/assetlinks.json、/.well-known/apple-developer-merchantid-domain-association 等
 
 发布时自动生成（无需手工写）：
 /sitemap.xml、/robots.txt、/llms.txt、/llms-full.txt（按设置）、/rss.xml（按设置）、/manifest.webmanifest、favicon（按设置）、verify_files。
@@ -256,12 +281,133 @@ const TOOLS = `# 工具速查（v0.1 共 26 个）
 get_guide("start") → create_site → page_upsert/page_edit/theme_put/theme_edit → check →（修）→ publish → preview。
 `;
 
-export const GUIDE_SEGMENTS: GuideSegment[] = [
+const GUIDE_SEGMENTS_RAW: GuideSegment[] = [
   { name: 'start', title: '快速上手', preview: '5 步建站流程与基本约定', content: START },
   { name: 'site', title: '站点与设置', preview: 'create_site/update_site 参数、settings 全部键、错误码', content: SITE },
   { name: 'theme', title: '主题与模板', preview: 'layout/partials/style.css/script.js 与模板变量、过滤器、JSON-LD', content: THEME },
   { name: 'page', title: '页面与 content', preview: 'page_upsert/page_edit/page_delete 与 content 字段', content: PAGE },
   { name: 'check', title: '体检与规则', preview: '三级问题、全部规则清单、增量体检', content: CHECK },
   { name: 'publish', title: '发布与回滚', preview: 'publish/list_versions/rollback/preview/回收站', content: PUBLISH },
-  { name: 'tools', title: '工具速查', preview: '工具清单、只读标注、权限等级', content: TOOLS },
+  { name: 'tools', title: '工具速查', preview: '全部工具清单、只读标注、权限等级', content: TOOLS },
+];
+
+const SEO_SEG = `# SEO 与 AI 搜索规则
+
+发布时自动生成（不需要手写）：
+- /sitemap.xml：只列可发布（ready）页；草稿、offline、gone_paths、noindex 不列；lastmod 用 content.modified > content.published > 页面更新时间（只写日期）
+- /robots.txt：User-agent: * 允许全站 + robots_extra + Sitemap；不能给所有爬虫 Disallow /
+- /llms.txt（llms_txt 自定义整份 / llms_txt_extra 追加 / llms_full_txt / llms-full.txt）
+- /rss.xml：settings.rss=true 时输出最新 20 篇 kind=post
+- /ads.txt：settings.ads_txt 内容（最多 512KB）或 ads_txt_redirect 301 到联盟托管地址（ads_txt_put 工具）
+- verify_files：根目录验证文件（Google / Bing / Yandex / Naver / .well-known）
+- 每页 .md 镜像：/page.md、/?format=md、Accept: text/markdown
+- 多语言 hreflang：{{@hreflang}} 或 {{@head}} 自动输出（只写该页真有的语言 + x-default）；sitemap 互指
+- in-page JSON-LD：WebPage / BlogPosting / WebApplication / Game；content.faq → FAQPage；content.tool_jsonld 覆盖
+
+IndexNow：
+- settings.indexnow=true：发布后自动把 URL 进队列并推送 Bing/Yandex/Naver
+- 手动：indexnow_submit(site, paths=["/"])；失败留在队列可重试
+- 密钥文件 /<key>.txt 由引擎生成
+
+404 与 410：
+- settings.not_found_description：404 页描述（也用于 410 和空 404）
+- settings.gone_paths：["/old", "/dir/*"] → 410 Gone；sitemap 不列
+- page_delete 可带 redirect_to 自动 301
+
+AI 爬虫（ai_crawlers 体检项）：
+robots_extra 里给 GPTBot / ChatGPT-User / ClaudeBot / PerplexityBot 写 Allow: /，否则告警。
+`;
+
+const ERRORS_SEG = `# 常见错误与排查
+
+错误码（MCP 工具统一）：
+- bad_input：参数不对 / 校验失败 / 体检有 error 阻止发布（看 hint 与 copy_text）
+- not_found：对象不存在（hint 列出可用对象）
+- conflict：冲突（域名已存在、old_string 出现多处、并发写冲突）
+- stale：expected_version / expected_sha 不一致（先重读最新再改）
+- forbidden：令牌权限不足（read < draft < publish）
+- upstream_error：外部服务（AI 上游 / 支付平台）出错，看 upstream_message
+- internal_error：引擎内部错误（可重试；持续失败看后台日志）
+
+常见场景：
+1. publish 被拦：先 check 读 copy_text，逐条修 error 再发布
+2. old_string 找不到：page_get / theme_get 读最新内容后复制原文片段
+3. 并发覆盖：改字段用 page_edit / theme_edit；整份写带 expected_version / base_sha
+4. 预览 403：链接过期（1 小时）或签名无效，重新 preview 拿新链接
+5. 域名冲突：domain_bind / create_site 报 conflict，先用 domain_check 查占用
+6. MCP 无回应：检查 Authorization: Bearer 令牌权限与 /mcp 路径
+`;
+
+const DESIGN_SEG = `# 设计规范（主题 / 样式）
+
+体检的设计类规则（全部 warn/info，不拦发布）：
+- design_colors_many：style.css 颜色 > 12 种（先展开 var(--x)，Tailwind 产物跳过）
+- design_fonts_many：字体族 > 3 种（sans-serif / monospace / system-ui 等通用族不算）
+- design_font_not_loaded：font-family 写了字体名但没有 @font-face / link 加载
+- design_contrast：同一规则里文字与背景对比度 < 3:1
+- design_mobile：有 @media 但没有宽度断点（min-width / max-width / 范围写法）
+- design_font_small：font-size < 12px
+- css_unbalanced / js_syntax / jsonld_syntax
+
+主题结构：
+- layout.html 必须 {{@head}} {{@body}} {{@body_end}}，可选 {{@icon}} {{@hreflang}} {{@jsonld}} {{@meta}}
+- 图标：brand_set 生成 favicon.ico / favicon-32.png / favicon-96.png / favicon.svg / apple-touch-icon / manifest 图标 / og.png
+- PWA：settings.pwa=true → manifest.webmanifest + theme-color + apple-touch-icon
+- 安全响应头：settings.security_headers = {"path":"*","headers":{"X-Content-Type-Options":"nosniff"}}
+- 性能：页面响应带 ETag / 304；/_assets/ 与 img.<域名> 走 R2 长缓存
+- 去特征：settings.stealth = off | normal | strict → 脚本目录、window.GF、data-zl-*、事件名按站 seed 换名
+`;
+
+export interface PromptTemplate { title: string; prompt: string }
+
+/** P5: 按网站类型给建站/改站提示词（prompt_template 工具用） */
+export function promptTemplates(type: string, kind: string): PromptTemplate[] {
+  const t = (type || 'content').toLowerCase();
+  const goal = kind === 'improve' ? '改进现有站点' : kind === 'seo' ? '提升搜索引擎排名' : '从零建站';
+  const base: Record<string, { create: string; improve: string; seo: string }> = {
+    game: {
+      create: '你是一个小游戏站站长。用 create_site 建站后，先 theme_put 写游戏风格页面，首页 (/) 直接是游戏入口，配 H1 主关键词、玩法说明、FAQ（content.faq），用 play_game_put 挂游戏来源，加排行榜和分享按钮。',
+      improve: '读取 get_site 与 check，优先修复 error；给首页加「玩法/控制/技巧/FAQ」内容块，把游戏加载失败的提示与重试写好，用 page_edit 局部改文案。',
+      seo: '围绕主关键词做长尾页（/how-to-play、/tricks），设置 title 60 字符内、description 150 字符内，发布前 check 无 error，申请 IndexNow。',
+    },
+    tool: {
+      create: '你是一个在线工具站站长。首页聚焦工具本身（输入→输出→复制/下载），配一句话说明和使用步骤，content.faq 输出 FAQ，JSON-LD 用 tool_jsonld；工具逻辑放 script.js 或页面内联。',
+      improve: '检查工具是否移动端可用、状态清晰；补常见问题与示例；page_edit 优化标题描述。',
+      seo: '生成工具长尾页（/xxx-vs-yyy、/how-to-xxx），加结构化数据与内部链接，sitemap 全量提交。',
+    },
+    ai: {
+      create: '你是一个 AI 工具站站长。先 ai_tool_set 定义工具字段/模型/积分价格/免费次数，再写首页与定价页（settings.products / plans），用 GF.ai.run / GF.pay.buy 前端调用；法务页（隐私/条款）必建。',
+      improve: '检查定价、积分、登录流程；补 token 计费说明、失败退款提示、示例输出。',
+      seo: '为每个 AI 功能做一个落地页（/ai/xxx-generator），标题带动作词，加 FAQPage 与 HowTo 结构化数据。',
+    },
+    multilingual: {
+      create: '你是多语言站长。用 lang_put 配默认语言与其它语言（子目录/子域名/独立域名），每页 page_upsert 带 content.lang；hreflang 与 sitemap 由引擎生成。先做默认语言首页，再逐语言复制改写。',
+      improve: '核对语言切换链接与 hreflang，检查非规范大小写 301；补翻译文案与本地化关键词。',
+      seo: '每种语言分别做关键词调研与标题描述，确认 sitemap 语言互指与 x-default 正确。',
+    },
+    migrate: {
+      create: '你是负责老站迁移的助手。先 migration_assess 逐项问卷评估，可行则 create_site(type="migrate")，按原 URL 结构重建页面，配置 settings.redirects 与 gone_paths，redirect_check 校验无循环/死链后 publish。',
+      improve: '对比老站与新站 URL，补 301 映射，保留原 canonical；修复 redirect_check 报的问题。',
+      seo: '优先保证老 URL 301 到新 URL、sitemap 只列新规范 URL、IndexNow 推送变更。',
+    },
+    content: {
+      create: '你是内容站站长。首页是目录型（推荐结构+最新文章），文章页 kind="post" 带 content.published 与 tags/category，更新 RSS（settings.rss=true）与 llms.txt。',
+      improve: '用 page_edit 优化旧文章标题描述、补内链、修正错别字；新增文章用 page_upsert。',
+      seo: '按 content.canonical 与重复标题体检，做主题聚合页与 FAQ，内链指向高价值页。',
+    },
+  };
+  const pack = base[t] ?? base.content;
+  const prompt = kind === 'improve' ? pack.improve : kind === 'seo' ? pack.seo : pack.create;
+  return [
+    { title: `${goal}（${t}）`, prompt },
+    { title: '发布前检查', prompt: '跑一遍 check，确认 error=0（copy_text 逐条修），再 publish；发布后用 preview 检查首页移动端效果。' },
+  ];
+}
+
+/** 必须在 SEO_SEG / ERRORS_SEG / DESIGN_SEG 声明之后构造（TDZ 安全） */
+export const GUIDE_SEGMENTS: GuideSegment[] = [
+  ...GUIDE_SEGMENTS_RAW,
+  { name: 'seo', title: 'SEO 规则', preview: 'sitemap/robots/llms/ads.txt/IndexNow/verify_files/多语言 hreflang/.md 镜像', content: SEO_SEG },
+  { name: 'errors', title: '常见错误', preview: '错误码表、失败排查、并发与权限', content: ERRORS_SEG },
+  { name: 'design', title: '设计规范', preview: '配色/字体/对比度/断点/安全响应头/stealth 去特征', content: DESIGN_SEG },
 ];

@@ -10,6 +10,8 @@ export interface BuiltinFiles {
   llms_full: string;
   rss: string;
   verify: Record<string, string>;
+  /** 语言前缀（多语言站）→ { sitemap, rss } */
+  langs?: Record<string, { sitemap?: string; rss?: string }>;
 }
 
 export function xmlEscape(s: string): string {
@@ -36,21 +38,54 @@ export function isFileLikePath(p: string): boolean {
   return /\.(txt|xml|json|md|html\.gz|ico|png|jpg|jpeg|svg|webp|js|css|pdf)$/.test(s);
 }
 
-/** sitemap：只列可发布页；lastmod 用内容日期（content.modified / updated_at），草稿/offline 不出现 */
+/** sitemap：只列可发布页；lastmod 用内容日期（content.modified / published / updated_at，P2 增量：content.modified 缺省时用 updated_at 但仅内容变化）；草稿/offline 不出现；gone/langs 互指 */
 export function buildSitemap(site: SiteRow, settings: Record<string, unknown>, pages: PageRow[]): string {
   const items = indexablePages(site, settings, pages);
-  const lines: string[] = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'];
-  for (const p of items) {
+  const gone: string[] = Array.isArray(settings.gone_paths) ? (settings.gone_paths as string[]).map((x) => String(x)) : [];
+  const goneSet = new Set(gone);
+  const filtered = items.filter((p) => !goneSet.has(p.path) && !gone.some((g: string) => g.endsWith('/*') && p.path.startsWith(g.slice(0, -1))));
+  const languages = Array.isArray(settings.languages) ? (settings.languages as Array<{ code?: string; mode?: string; path?: string; host?: string; default?: boolean }>) : [];
+  const lines: string[] = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">'];
+  for (const p of filtered) {
     const data = pageToData(site, settings, p);
     const loc = canonicalUrl(site, settings, p.path, p.kind);
-    const lastmod = (data.modified || data.published || '').slice(0, 10);
+    const content = parseJson<Record<string, unknown>>(p.content, {});
+    const lastmod = String(content.modified ?? data.modified ?? content.published ?? data.published ?? '').slice(0, 10);
     lines.push('  <url>');
     lines.push(`    <loc>${xmlEscape(loc)}</loc>`);
     if (lastmod) lines.push(`    <lastmod>${lastmod}</lastmod>`);
+    // 多语言互指：只写该页真有对应版本的语言（按 content.lang 或同 path 的语言版本）
+    if (languages.length) {
+      const pLang = String(content.lang ?? '');
+      const variants: Array<{ lang: string; href: string }> = [];
+      if (pLang) {
+        // 该页属于某个语言版本：找同一逻辑路径的其它语言版本（path 去掉语言前缀）
+        variants.push({ lang: pLang, href: loc });
+        const basePath = stripLangPrefix(p.path, languages);
+        const def = languages.find((l) => l.default) ?? languages[0];
+        if (def && def.code !== pLang && !p.path.endsWith('.md')) {
+          const defPath = basePath;
+          const defPage = items.find((x) => x.path === defPath && !String(parseJson<Record<string, unknown>>(x.content, {}).lang ?? ''));
+          if (defPage) variants.push({ lang: String(def.code), href: canonicalUrl(site, settings, defPage.path, defPage.kind) });
+          variants.push({ lang: 'x-default', href: defPage ? canonicalUrl(site, settings, defPage.path, defPage.kind) : loc });
+        }
+      }
+      for (const v of variants) lines.push(`    <xhtml:link rel="alternate" hreflang="${xmlEscape(v.lang)}" href="${xmlEscape(v.href)}"/>`);
+    }
     lines.push('  </url>');
   }
   lines.push('</urlset>');
   return lines.join('\n') + '\n';
+}
+
+function stripLangPrefix(path: string, languages: Array<{ code?: string; mode?: string; path?: string }>): string {
+  for (const l of languages) {
+    const prefix = l.path || (l.code ? '/' + l.code : '');
+    if (!prefix) continue;
+    if (path === prefix) return '/';
+    if (path.startsWith(prefix + '/')) return path.slice(prefix.length);
+  }
+  return path;
 }
 
 /** robots.txt：内置规则 + settings.robots_extra；不允许给所有爬虫整站封禁 */
@@ -187,6 +222,31 @@ export function buildLlmsFull(site: SiteRow, settings: Record<string, unknown>, 
 /** 生成全部内置产物（发布时写入 published_meta.builtin） */
 export function buildAll(settings: Record<string, unknown>, site: SiteRow, pages: PageRow[]): BuiltinFiles {
   const robots = buildRobots(site, settings);
+  const languages = Array.isArray(settings.languages) ? (settings.languages as Array<{ code?: string; mode?: string; path?: string; host?: string; default?: boolean }>) : [];
+  const langs: Record<string, { sitemap?: string; rss?: string }> = {};
+  if (languages.length) {
+    for (const l of languages) {
+      const code = String(l.code ?? '');
+      if (!code) continue;
+      const prefix = l.mode === 'subdir' || l.mode === 'path' ? String(l.path ?? ('/' + code)) : '';
+      const lp = pages.filter((p) => {
+        const pl = String(parseJson<Record<string, unknown>>(p.content, {}).lang ?? '');
+        if (pl) return pl === code;
+        if (prefix && (p.path === prefix || p.path.startsWith(prefix + '/'))) return true;
+        return false;
+      });
+      const mapPath = (p: PageRow) => {
+        if (l.mode !== 'subdir' && l.mode !== 'path') return p;
+        const path = prefix && !(p.path === prefix || p.path.startsWith(prefix + '/')) ? (prefix + (p.path === '/' ? '/' : p.path)) : p.path;
+        return { ...p, path };
+      };
+      const mapped = lp.map(mapPath);
+      langs[code] = {
+        sitemap: mapped.length ? buildSitemap(site, settings, mapped) : undefined,
+        rss: buildRss(site, settings, mapped) || undefined,
+      };
+    }
+  }
   return {
     robots: robots.text,
     sitemap: buildSitemap(site, settings, pages),
@@ -194,5 +254,6 @@ export function buildAll(settings: Record<string, unknown>, site: SiteRow, pages
     llms_full: buildLlmsFull(site, settings, pages),
     rss: buildRss(site, settings, pages),
     verify: buildVerifyFiles(settings),
+    langs,
   };
 }

@@ -32,7 +32,7 @@ export const ASSET_PREFIX = '/_assets/';
 export const THEME_PREFIX = '/_theme/';
 
 /** 页面渲染自动注入的内置片段名 */
-export const PARTIAL_NAMES = ['body', 'body_end', 'head', 'icon', 'meta', 'jsonld'] as const;
+export const PARTIAL_NAMES = ['body', 'body_end', 'head', 'icon', 'meta', 'jsonld', 'hreflang', 'languages'] as const;
 
 /** 模板里按页面类型自动生成的默认 JSON-LD type */
 export function jsonLdType(kind: string): string {

@@ -9,6 +9,12 @@ export interface Env {
   DEFAULT_DOMAIN?: string;
   ENGINE_VERSION?: string;
   ADMIN_PASSWORD?: string; // 后台登录密码（不在仓库里；wrangler secret 或 .dev.vars）
+  ALLOW_DEV_TOKEN?: string;
+  /** 资源绑定：可选 SiteStore Durable Object（P10）；测试环境通常没有 */
+  SITE_STORE?: DurableObjectNamespace;
+  /** 测试用可注入 fetch（mock 通知/上游） */
+  __TEST_FETCH__?: typeof fetch;
+  [k: string]: unknown;
 }
 
 export type Permission = 'read' | 'draft' | 'publish';
@@ -137,6 +143,58 @@ export const SETTINGS_KEYS = [
   'site_icon',        // 图标 URL 或 data URL（{{@icon}} 用）
   'site_logo',        // 默认分享图/og:image
   'site_data',        // 任意 JSON 对象，模板里用 {{ site.data.<key> }} 读取
+  'ads_txt',          // /ads.txt 内容（最多 512KB）
+  'ads_txt_redirect', // /ads.txt 301 到联盟托管地址
+  'indexnow',         // true 时发布后自动推送 IndexNow
+  'indexnow_visitor', // false 时不在访客浏览器补推（默认 true）
+  'languages',        // [{ code, mode: subdir|subdomain|domain, host?, path?, default?, name? }]
+  'pwa',              // { name, short_name, theme_color, background_color, icons } 或 true
+  'notify',           // [{ type:'feishu'|'dingtalk'|'wecom'|'slack'|'discord'|'telegram'|'bark'|'webhook', url|token, events? }]
+  'security_headers', // { path: "*", headers: { ... } } 或数组
+  'response_headers', // 同 security_headers（别名，兼容旧配置）
+  'vapid_public',     // 浏览器推送 VAPID 公钥
+  'vapid_private',    // 浏览器推送 VAPID 私钥（仅服务端）
+  'media_host',       // 图片桶 img.<domain> 开关
+  'other_domains',    // 其它域名数组（最多 5）
+  'other_domains_redirect', // all | move
+  'www_policy',       // 可选：www 相关补充
+  'stealth',          // off | normal | strict
+  'gf_global',        // false 时不再暴露 window.GF 旧名
+  'maintenance',      // 维护模式提示
+  'stats',            // { enabled, provider: 'builtin'|'ga4'|'umami'|'plausible' }
+  'newsletter',       // { enabled, provider: 'log'|'resend'|'postmark' }
+  'mail',             // { from, provider, key, reply_to, topics }
+  'comments',         // open | moderated | off
+  'share',            // { title, text }
+  'payments',         // ['stripe','paypal','custom']
+  'stripe',           // { secret_key, webhook_secret, test_mode, locale }
+  'paypal',           // { client_id, client_secret, sandbox }
+  'custom_pay',       // { endpoint, api_key, webhook_secret }
+  'plans',            // 订阅套餐 [{ key, name, price_cents, currency, credits, period }]
+  'products',         // 积分包 [{ key, name, credits, price_cents, currency, expire_days? }]
+  'credits',          // { free_per_day, signup_bonus, order: ['free','pack','plan'] }
+  'free_per_day',     // 兼容旧写法：每日免费积分
+  'free_block_countries', // ['IN','BD'] 停发免费额度的国家
+  'ai',               // 全局 AI 配置（provider、endpoint、key、model、moderation、concurrency）
+  'accounts',         // 访客账号开关 { google, email }
+  'members',          // 会员配置补充
+  'promo',            // 站内互推 { slots: { key: { target: domain, text, image } } }
+  'share_record',     // 分享预览按访客记录换文案/图
+  'analytics',        // 统计适配器
+  'growth',           // 增长开关
+  'feature_flags',    // 任意布尔开关
+  'launch_checklist', // 上线清单打勾状态 { itemKey: true }
+  'robots_mode',      // 'default' | 'managed'
+  'mail_domain',      // 邮件域名状态
+  'mail_auto',        // 自动开通发信状态
+  'experiments',      // 实验开关/默认
+  'share_record_defaults',
+  'member_daily_checked_at',
+  'tickets',          // { email_notify }
+  'inbox',            // 收件箱配置
+  'contact_email',
+  'domain_change',    // { from, to, at } 换域名记录
+  'sticky_notes',     // 内部备注
 ] as const;
 
 export type SiteSettings = Partial<Record<(typeof SETTINGS_KEYS)[number], unknown>>;

@@ -607,6 +607,100 @@ export function createAdminApp() {
     return c.redirect('/admin/tokens');
   });
 
+  // ---------- P5: 待确认队列 ----------
+  app.get('/confirmations', async (c) => {
+    const rows = await c.env.DB.prepare("SELECT * FROM confirmations ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 100").all<{ id: string; site_id: string; action: string; detail: string; actor: string; status: string; result: string; created_at: string }>().catch(() => ({ results: [] }));
+    const list = rows.results ?? [];
+    return c.html(<Layout title="待确认" active="confirm" env={c.env}>
+      <h1>待确认（{list.filter((x) => x.status === 'pending').length}）</h1>
+      <p class="meta">AI 发起的敏感操作（改域名、存密钥、删会员等）在这里集中确认，确认完自动跳下一条。</p>
+      <table>
+        <thead><tr><th>操作</th><th>站点</th><th>发起人</th><th>详情</th><th>状态</th><th>时间</th><th></th></tr></thead>
+        <tbody>
+          {list.map((r) => (
+            <tr>
+              <td><code>{r.action}</code></td>
+              <td>{r.site_id}</td>
+              <td>{r.actor}</td>
+              <td><code>{r.detail.slice(0, 120)}</code></td>
+              <td>{r.status}</td>
+              <td>{r.created_at.slice(0, 19).replace('T', ' ')}</td>
+              <td>{r.status === 'pending' && (
+                <form method="post" action="/admin/confirmations/decide" class="inline">
+                  <input type="hidden" name="id" value={r.id} />
+                  <button type="submit" name="approve" value="1" class="link">确认</button> ·
+                  <button type="submit" name="approve" value="0" class="link">拒绝</button>
+                </form>
+              )}</td>
+            </tr>
+          ))}
+          {list.length === 0 && <tr><td colSpan={7}>没有待确认的操作</td></tr>}
+        </tbody>
+      </table>
+    </Layout>);
+  });
+  app.post('/confirmations/decide', async (c) => {
+    const b = await c.req.parseBody();
+    const { decideConfirmation } = await import('./feat/notify');
+    await decideConfirmation(c.env, String(b.id ?? ''), String(b.approve ?? '') === '1').catch(() => {});
+    return c.redirect('/admin/confirmations');
+  });
+
+  // ---------- P6: 订单总览 ----------
+  app.get('/orders', async (c) => {
+    const rows = await c.env.DB.prepare('SELECT o.*, s.domain FROM orders o LEFT JOIN sites s ON s.id = o.site_id ORDER BY o.created_at DESC LIMIT 200').all<Record<string, unknown>>().catch(() => ({ results: [] }));
+    const list = rows.results ?? [];
+    const paid = list.filter((o) => o.status === 'paid' && Number(o.test) === 0);
+    const income = paid.reduce((s, o) => s + Number(o.amount_cents || 0) - Number(o.refunded_cents || 0), 0);
+    return c.html(<Layout title="订单" active="orders" env={c.env}>
+      <h1>订单（{list.length}）</h1>
+      <p class="meta">已付 {paid.length} 笔 · 收入 ${(income / 100).toFixed(2)}（测试单不计入）</p>
+      <table>
+        <thead><tr><th>订单</th><th>站点</th><th>商品</th><th>金额</th><th>渠道</th><th>状态</th><th>时间</th></tr></thead>
+        <tbody>
+          {list.map((o) => (
+            <tr>
+              <td><code>{String(o.id)}</code>{Number(o.test) === 1 ? '（测试）' : ''}</td>
+              <td>{String(o.domain ?? o.site_id)}</td>
+              <td>{String(o.key)}（{String(o.kind)}）</td>
+              <td>{Number(o.amount_cents || 0) / 100} {String(o.currency).toUpperCase()}</td>
+              <td>{String(o.provider)}</td>
+              <td>{String(o.status)}</td>
+              <td>{String(o.created_at).slice(0, 19).replace('T', ' ')}</td>
+            </tr>
+          ))}
+          {list.length === 0 && <tr><td colSpan={7}>还没有订单</td></tr>}
+        </tbody>
+      </table>
+    </Layout>);
+  });
+
+  // ---------- P8: 工单 ----------
+  app.get('/tickets', async (c) => {
+    const rows = await c.env.DB.prepare('SELECT t.*, s.domain FROM tickets t LEFT JOIN sites s ON s.id = t.site_id ORDER BY t.created_at DESC LIMIT 200').all<Record<string, unknown>>().catch(() => ({ results: [] }));
+    const list = rows.results ?? [];
+    return c.html(<Layout title="工单" active="tickets" env={c.env}>
+      <h1>工单（{list.length}）</h1>
+      <p class="meta">访客提交的工单/留言。回复用 MCP 工具 ticket_reply，关闭用 ticket_close。</p>
+      <table>
+        <thead><tr><th>主题</th><th>站点</th><th>提交人</th><th>内容</th><th>状态</th><th>时间</th></tr></thead>
+        <tbody>
+          {list.map((t) => (
+            <tr>
+              <td>{String(t.subject)}</td>
+              <td>{String(t.domain ?? t.site_id)}</td>
+              <td>{String(t.email || t.name || '—')}</td>
+              <td>{String(t.body).slice(0, 80)}</td>
+              <td>{String(t.status)}</td>
+              <td>{String(t.created_at).slice(0, 19).replace('T', ' ')}</td>
+            </tr>
+          ))}
+          {list.length === 0 && <tr><td colSpan={6}>还没有工单</td></tr>}
+        </tbody>
+      </table>
+    </Layout>);
+  });
+
   // ---------- 引导文档 ----------
   app.get('/guide', (c) => c.html(<Layout title="引导文档" active="guide" env={c.env}>
     <h1>引导文档（get_guide）</h1>
@@ -631,6 +725,9 @@ function Layout(props: { title: string; active: string; env: Env; children?: unk
           <a class="brand" href="/admin">open-gefeisites</a>
           <nav>
             <a class={props.active === 'sites' ? 'on' : ''} href="/admin">站点</a>
+            <a class={props.active === 'confirm' ? 'on' : ''} href="/admin/confirmations">待确认</a>
+            <a class={props.active === 'orders' ? 'on' : ''} href="/admin/orders">订单</a>
+            <a class={props.active === 'tickets' ? 'on' : ''} href="/admin/tickets">工单</a>
             <a class={props.active === 'tokens' ? 'on' : ''} href="/admin/tokens">令牌</a>
             <a class={props.active === 'trash' ? 'on' : ''} href="/admin/trash">回收站</a>
             <a class={props.active === 'guide' ? 'on' : ''} href="/admin/guide">引导</a>

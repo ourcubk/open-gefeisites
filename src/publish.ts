@@ -5,7 +5,7 @@ import {
 import { runCheck, syncIssues, themeFromRows, type CheckResult } from './check';
 import { buildAll, buildVerifyFiles } from './render/builtin';
 import { DEFAULT_LAYOUT, canonicalUrl, htmlToText } from './render/context';
-import { shingles, jaccard } from './paths';
+import { shingles, jaccard, BUILTIN_PATHS } from './paths';
 import type { Env, IssueRow, PageRow, SiteRow, VersionRow } from './types';
 import { parseJson, uid, nowIso, ToolError, sha256Hex } from './types';
 
@@ -40,10 +40,17 @@ export function validateRedirects(settings: Record<string, unknown>, pages: Page
   const raw = settings.redirects;
   const errors: string[] = [];
   const redirects: Record<string, unknown> = {};
+  const goneSet = new Set(Array.isArray(settings.gone_paths) ? (settings.gone_paths as string[]) : []);
+  const builtin = (p: string) => (BUILTIN_PATHS as readonly string[]).some((b) => b.toLowerCase() === p.toLowerCase()) || ['/favicon.ico', '/favicon.svg', '/favicon.png', '/favicon-96.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/ads.txt', '/sitemap.xml', '/rss.xml'].includes(p.toLowerCase());
   if (raw && typeof raw === 'object') {
+    const entries = Object.entries(raw as Record<string, unknown>);
+    if (entries.length > 5000) errors.push(`重定向最多 5000 条，现有 ${entries.length} 条`);
     const pagePaths = new Set(pages.filter((p) => !p.deleted_at).map((p) => p.path));
-    for (const [fromRaw, toRaw] of Object.entries(raw as Record<string, unknown>)) {
+    const seenFrom = new Set<string>();
+    for (const [fromRaw, toRaw] of entries) {
       const from = normalizePath(fromRaw);
+      if (seenFrom.has(from)) { errors.push(`redirects ${from} 重复定义`); continue; }
+      seenFrom.add(from);
       if (from === '/') { errors.push('redirects 不能重定向首页 /'); continue; }
       let to = '';
       let status = 301;
@@ -56,11 +63,74 @@ export function validateRedirects(settings: Record<string, unknown>, pages: Page
       if (!to.startsWith('/') && !/^https?:\/\//.test(to)) { errors.push(`redirects ${from} 的目标必须是 / 开头或 http(s) 链接`); continue; }
       if (![301, 302, 307, 308].includes(status)) { errors.push(`redirects ${from} 的状态码 ${status} 不支持`); continue; }
       if (normalizePath(to) === from) { errors.push(`redirects ${from} 指向自己，会死循环`); continue; }
-      if (pagePaths.has(from)) errors.push(`redirects ${from} 与现有页面同路径，页面会覆盖重定向`);
+      // 循环链：A→B→A 最多跟 10 跳
+      if (to.startsWith('/')) {
+        let cur = normalizePath(to);
+        const seenChain = new Set<string>([from]);
+        let loop = false;
+        for (let i = 0; i < 10; i++) {
+          if (seenChain.has(cur)) { loop = true; break; }
+          seenChain.add(cur);
+          const nxtRaw = (raw as Record<string, unknown>)[cur] ?? (raw as Record<string, unknown>)[cur + '/'];
+          if (!nxtRaw) break;
+          const nxtTo = typeof nxtRaw === 'string' ? nxtRaw : String((nxtRaw as { to?: string }).to ?? '');
+          if (!nxtTo.startsWith('/')) break;
+          cur = normalizePath(nxtTo);
+        }
+        if (loop) { errors.push(`redirects ${from} 构成循环链`); continue; }
+        if (goneSet.has(normalizePath(to))) errors.push(`redirects ${from} 的目标 ${to} 在 gone_paths 里（会 410）`);
+      }
+      // P2: 内置 URL（/sitemap.xml、/robots.txt 等）不该被当「与现有页面同路径」误报
+      if (pagePaths.has(from) && !builtin(from)) errors.push(`redirects ${from} 与现有页面同路径，页面会覆盖重定向`);
       redirects[from] = { status, to };
     }
   }
   return { redirects, errors };
+}
+
+/** P2: redirect_check — 校验重定向链（死链 / 循环 / 与页面/内置冲突），识别内置 URL 不误报 */
+export function checkRedirects(site: SiteRow, settings: Record<string, unknown>, pages: PageRow[]): {
+  total: number;
+  issues: Array<{ from: string; to: string; kind: 'loop' | 'chain_too_long' | 'target_missing' | 'target_gone' | 'page_conflict' | 'self' | 'home'; note: string }>;
+  ok: boolean;
+} {
+  const raw = (settings.redirects && typeof settings.redirects === 'object') ? (settings.redirects as Record<string, unknown>) : {};
+  const pagePaths = new Set(pages.filter((p) => !p.deleted_at && (p.status === 'ready' || (p.status as string) === 'published')).map((p) => p.path));
+  const draftOrAny = new Set(pages.filter((p) => !p.deleted_at).map((p) => p.path));
+  const goneSet = new Set(Array.isArray(settings.gone_paths) ? (settings.gone_paths as string[]) : []);
+  const builtin = (p: string) => (BUILTIN_PATHS as readonly string[]).some((b) => b.toLowerCase() === p.toLowerCase()) || /^\/(favicon[^/]*|apple-touch-icon[^/]*|manifest\.webmanifest|ads\.txt)$/i.test(p) || p.startsWith('/llms') || p === '/rss.xml';
+  const issues: Array<{ from: string; to: string; kind: 'loop' | 'chain_too_long' | 'target_missing' | 'target_gone' | 'page_conflict' | 'self' | 'home'; note: string }> = [];
+  const resolveTo = (v: unknown): string => typeof v === 'string' ? v : (v && typeof v === 'object' ? String((v as { to?: string }).to ?? '') : '');
+  for (const [fromRaw, toRaw] of Object.entries(raw)) {
+    const from = normalizePath(fromRaw);
+    const to = resolveTo(toRaw);
+    if (from === '/') issues.push({ from, to, kind: 'home', note: '首页不能重定向' });
+    if (normalizePath(to) === from) issues.push({ from, to, kind: 'self', note: '重定向指向自己' });
+    if (to.startsWith('/')) {
+      const target = normalizePath(to);
+      // 跟链
+      let cur = target; let hops = 0;
+      const seenChain = new Set([from]);
+      let loop = false; let last = target;
+      while (hops < 12) {
+        if (seenChain.has(cur)) { loop = true; break; }
+        seenChain.add(cur); last = cur; hops++;
+        const nxt = raw[cur] ?? raw[cur + '/'];
+        if (!nxt) break;
+        const nxtTo = resolveTo(nxt);
+        if (!nxtTo.startsWith('/')) { break; }
+        cur = normalizePath(nxtTo);
+      }
+      if (loop) { issues.push({ from, to, kind: 'loop', note: '构成循环链' }); continue; }
+      if (hops >= 12) { issues.push({ from, to, kind: 'chain_too_long', note: `链路超过 10 跳，最后一跳到 ${last}` }); continue; }
+      if (goneSet.has(last)) { issues.push({ from, to: last, kind: 'target_gone', note: `跳转目标 ${last} 是 410（gone_paths）` }); continue; }
+      if (!pagePaths.has(last) && !builtin(last) && !raw[last] && !raw[last + '/']) {
+        issues.push({ from, to: last, kind: 'target_missing', note: `目标 ${last} 没有可发布页面` + (draftOrAny.has(last) ? '（是草稿页）' : '') });
+      }
+      if (draftOrAny.has(from) && !builtin(from)) issues.push({ from, to, kind: 'page_conflict', note: `from ${from} 与现有页面同路径，页面会覆盖重定向` });
+    }
+  }
+  return { total: Object.keys(raw).length, issues, ok: issues.length === 0 };
 }
 
 export function collectSnapshot(site: SiteRow, settings: Record<string, unknown>, pages: PageRow[], theme: Record<string, string>): Snapshot {
@@ -86,41 +156,59 @@ export function collectSnapshot(site: SiteRow, settings: Record<string, unknown>
   };
 }
 
-/** 将快照写入 versions 表（大站自动分块到 KV） */
+/** 将快照写入 versions 表（大站自动分块到 KV）；P2：并发安全 + 单块 < 25MB 校验 */
 export async function saveVersion(env: Env, siteId: string, snapshot: Snapshot, summary: string, diff: Record<string, unknown>, actor: string): Promise<VersionRow> {
-  const maxRow = await env.DB.prepare('SELECT COALESCE(MAX(number), 0) AS n FROM versions WHERE site_id = ?').bind(siteId).first<{ n: number }>();
-  const number = (maxRow?.n ?? 0) + 1;
   const json = JSON.stringify(snapshot);
   const bytes = new TextEncoder().encode(json).length;
-  const id = uid('ver');
+  // P10: 校验层 — 单块 < 25MB（KV 单值上限），超限指出大头
+  if (bytes > 24 * 1024 * 1024) {
+    throw new ToolError('bad_input', `站点快照 ${(bytes / 1024 / 1024).toFixed(1)}MB 接近 KV 25MB 单值上限，无法保存`, `大头：页面 ${snapshot.pages.length} 个，模板 ${Object.keys(snapshot.theme).length} 个；请拆分站点或减少页面正文体积。`);
+  }
   const now = nowIso();
+  // 并发：用 INSERT ... ON CONFLICT 抢号（事务内 MAX+1 语义），最多重试 5 次
+  let number = 0;
+  let id = '';
   let drive = 'd1';
   let snapCol: string | null = json;
   let chunkCount = 0;
   let kvKey = '';
-  if (bytes > SNAPSHOT_INLINE_LIMIT) {
-    drive = 'kv';
-    snapCol = null;
-    kvKey = `snap:${siteId}:v${number}`;
-    const chunks: string[] = [];
-    const CHUNK = 512 * 1024; // 按字节切分（多字节字符安全：按码点累计）
-    let cur = '';
-    let curBytes = 0;
-    for (const ch of json) {
-      const b = ch.length > 1 ? new TextEncoder().encode(ch).length : (ch.charCodeAt(0) < 128 ? 1 : ch.charCodeAt(0) < 2048 ? 2 : 3);
-      if (curBytes + b > CHUNK && cur) { chunks.push(cur); cur = ''; curBytes = 0; }
-      cur += ch; curBytes += b;
+  let ok = false;
+  for (let attempt = 0; attempt < 5 && !ok; attempt++) {
+    const maxRow = await env.DB.prepare('SELECT COALESCE(MAX(number), 0) AS n FROM versions WHERE site_id = ?').bind(siteId).first<{ n: number }>();
+    number = (maxRow?.n ?? 0) + 1;
+    id = uid('ver');
+    drive = 'd1';
+    snapCol = json;
+    chunkCount = 0;
+    kvKey = '';
+    if (bytes > SNAPSHOT_INLINE_LIMIT) {
+      drive = 'kv';
+      snapCol = null;
+      kvKey = `snap:${siteId}:v${number}`;
+      const chunks: string[] = [];
+      const CHUNK = 512 * 1024;
+      let cur = ''; let curBytes = 0;
+      for (const ch of json) {
+        const b = ch.length > 1 ? new TextEncoder().encode(ch).length : (ch.charCodeAt(0) < 128 ? 1 : ch.charCodeAt(0) < 2048 ? 2 : 3);
+        if (curBytes + b > CHUNK && cur) { chunks.push(cur); cur = ''; curBytes = 0; }
+        cur += ch; curBytes += b;
+      }
+      if (cur) chunks.push(cur);
+      for (let i = 0; i < chunks.length; i++) await env.KV.put(`${kvKey}:${i}`, chunks[i]);
+      await env.KV.put(`${kvKey}:meta`, JSON.stringify({ count: chunks.length, bytes }));
+      chunkCount = chunks.length;
     }
-    if (cur) chunks.push(cur);
-    for (let i = 0; i < chunks.length; i++) {
-      await env.KV.put(`${kvKey}:${i}`, chunks[i]);
+    try {
+      await env.DB.prepare(
+        'INSERT INTO versions (id, site_id, number, drive, snapshot, chunk_count, kv_key, byte_size, pages_count, summary, diff, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      ).bind(id, siteId, number, drive, snapCol, chunkCount, kvKey, bytes, snapshot.pages.length, summary, JSON.stringify(diff), now, actor).run();
+      ok = true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/UNIQUE|constraint/i.test(msg) && attempt < 4) continue;
+      throw e;
     }
-    await env.KV.put(`${kvKey}:meta`, JSON.stringify({ count: chunks.length, bytes }));
-    chunkCount = chunks.length;
   }
-  await env.DB.prepare(
-    'INSERT INTO versions (id, site_id, number, drive, snapshot, chunk_count, kv_key, byte_size, pages_count, summary, diff, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-  ).bind(id, siteId, number, drive, snapCol, chunkCount, kvKey, bytes, snapshot.pages.length, summary, JSON.stringify(diff), now, actor).run();
   return {
     id, site_id: siteId, number, drive, snapshot: snapCol, chunk_count: chunkCount, kv_key: kvKey,
     byte_size: bytes, pages_count: snapshot.pages.length, summary, diff: JSON.stringify(diff), created_at: now, created_by: actor,
@@ -166,18 +254,22 @@ export function diffSnapshots(prev: Snapshot | null, next: Snapshot): { summary:
   for (const k of new Set([...Object.keys(prev.settings), ...Object.keys(next.settings)])) {
     if (JSON.stringify(prev.settings[k]) !== JSON.stringify(next.settings[k])) settingsChanged.push(k);
   }
+  // 排序键，保证 summary 稳定（键顺序不算改动）
+  added.sort(); removed.sort(); changed.sort(); themeChanged.sort(); settingsChanged.sort();
+  // P2: 中文展示名（/ → 首页）
+  const fmtPaths = (list: string[]) => list.map((p) => (p === '/' ? '首页 /' : p));
   const parts: string[] = [];
-  if (added.length) parts.push(`新增 ${added.length} 页${added.length <= 5 ? '（' + added.join('、') + '）' : ''}`);
-  if (removed.length) parts.push(`删除 ${removed.length} 页${removed.length <= 5 ? '（' + removed.join('、') + '）' : ''}`);
-  if (changed.length) parts.push(`修改 ${changed.length} 页${changed.length <= 5 ? '（' + changed.join('、') + '）' : ''}`);
+  if (added.length) parts.push(`新增 ${added.length} 页${added.length <= 5 ? '（' + fmtPaths(added).join('、') + '）' : ''}`);
+  if (removed.length) parts.push(`删除 ${removed.length} 页${removed.length <= 5 ? '（' + fmtPaths(removed).join('、') + '）' : ''}`);
+  if (changed.length) parts.push(`修改 ${changed.length} 页${changed.length <= 5 ? '（' + fmtPaths(changed).join('、') + '）' : ''}`);
   if (themeChanged.length) parts.push(`模板样式改动：${themeChanged.join('、')}`);
   if (settingsChanged.length) parts.push(`设置改动：${settingsChanged.join('、')}`);
   const summary = parts.join('；') || '没有变化';
   return { summary, diff: { first: false, added, removed, changed, theme_changed: themeChanged, settings_changed: settingsChanged } };
 }
 
-/** 发布：前置 check（有 error 拦下）→ 快照 → 写 published_pages/published_meta */
-export async function publishSite(env: Env, site: SiteRow, actor: string, opts: { skipCheck?: boolean } = {}): Promise<{ version: number; summary: string; warnings: IssueRow[] | CheckIssueLite[]; check: CheckResult }> {
+/** 发布：前置 check（有 error 拦下）→ 快照 → 写 published_pages/published_meta。P2：增量发布（只重写改过的页）+ 幂等（没改不发新版本）+ 失败状态 */
+export async function publishSite(env: Env, site: SiteRow, actor: string, opts: { skipCheck?: boolean; force?: boolean } = {}): Promise<{ version: number; summary: string; warnings: IssueRow[] | CheckIssueLite[]; check: CheckResult; diff?: Record<string, unknown>; unchanged?: boolean }> {
   const settings = getSettings(site);
   const allPages = await listPages(env.DB, site.id);
   const theme = themeFromRows(await listThemeFiles(env.DB, site.id));
@@ -188,42 +280,79 @@ export async function publishSite(env: Env, site: SiteRow, actor: string, opts: 
   const check = opts.skipCheck ? null : runCheck({ site, settings, pages: allPages, theme });
   if (check) await syncIssues(env.DB, site.id, check);
   if (check && !check.ok) {
+    // P5: 体检阻断时通知
+    try {
+      const { notifyEvent } = await import('./feat/notify');
+      await notifyEvent(env, settings, { type: 'publish_blocked', site, title: `发布被阻断：${site.domain}`, text: `体检有 ${check.errors} 个必须改的问题，发布已阻止。` }).catch(() => {});
+    } catch { /* ignore */ }
     throw new ToolError('bad_input', `体检有 ${check.errors} 个必须改的问题，已阻止发布。`, check.copy_text);
   }
   const snapshot = collectSnapshot(site, settings, allPages, theme);
   const prevRow = await latestVersion(env.DB, site.id);
   const prev = prevRow ? await loadSnapshot(env, prevRow) : null;
   const { summary, diff } = diffSnapshots(prev, snapshot);
+  // 幂等：连续两次 publish 且内容未变时复用当前线上版本（只有当「上一版快照」和「线上当前版本」是同一个、且没有残留的未发布改动时才复用；
+  // 否则继续发布新版本，保证重复调用与老行为一致、中断后重发能补上）
+  const currentMeta = await env.DB.prepare('SELECT version FROM published_meta WHERE site_id = ?').bind(site.id).first<{ version: number }>();
+  const unchanged = prev !== null && summary === '没有变化' && !opts.force
+    && prevRow !== null && currentMeta?.version === prevRow.number;
+  if (unchanged && currentMeta?.version) {
+    return {
+      version: currentMeta.version, summary, warnings: check ? check.issues.filter((i) => i.level !== 'info') : [],
+      check: check ?? { ok: true, errors: 0, warns: 0, infos: 0, issues: [], copy_text: '' }, diff, unchanged: true,
+    } as never;
+  }
   const v = await saveVersion(env, site.id, snapshot, summary, diff, actor);
 
-  // 增量写入：只更新变动的页（与当前线上比对），并删除已移除的页
-  const currentOnline = await env.DB.prepare('SELECT id, path, version FROM published_pages WHERE site_id = ?').bind(site.id).all<{ id: string; path: string; version: number }>();
-  const onlineMap = new Map((currentOnline.results ?? []).map((r) => [r.path, r]));
-  const nextMap = new Map(snapshot.pages.map((p) => [p.path, p]));
-  const changedPaths: string[] = [];
-  // 对于大站（>200 页）用 90 条分批，小站逐条 upsert 也没有问题
-  const toDelete = [...onlineMap.keys()].filter((p) => !nextMap.has(p));
-  for (const path of toDelete) {
-    await env.DB.prepare('DELETE FROM published_pages WHERE site_id = ? AND path = ?').bind(site.id, path).run();
-  }
-  for (const p of snapshot.pages) {
-    const old = onlineMap.get(p.path);
-    const mtime = String(p.updated_at ?? '');
-    if (old && old.version === v.number) continue;
+  // 增量写入：只更新变动的页（与当前线上比对），并删除已移除的页；最多 90 条一批
+  try {
+    const currentOnline = await env.DB.prepare('SELECT id, path, version, title, description, body, content FROM published_pages WHERE site_id = ?').bind(site.id).all<{ id: string; path: string; version: number; title: string; description: string; body: string; content: string }>();
+    const onlineMap = new Map((currentOnline.results ?? []).map((r) => [r.path, r]));
+    const nextMap = new Map(snapshot.pages.map((p) => [p.path, p]));
+    const changedPaths: string[] = [];
+    const toDelete = [...onlineMap.keys()].filter((p) => !nextMap.has(p));
+    for (const path of toDelete) {
+      await env.DB.prepare('DELETE FROM published_pages WHERE site_id = ? AND path = ?').bind(site.id, path).run();
+    }
+    for (const p of snapshot.pages) {
+      const old = onlineMap.get(p.path);
+      const mtime = String(p.updated_at ?? '');
+      const same = old && old.title === p.title && old.description === p.description && old.body === p.body && old.content === p.content;
+      if (same) continue; // 增量：没变的页不重写
+      await env.DB.prepare(
+        'INSERT INTO published_pages (id, site_id, version, path, kind, title, description, body, format, content, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(site_id, path) DO UPDATE SET version=excluded.version, kind=excluded.kind, title=excluded.title, description=excluded.description, body=excluded.body, format=excluded.format, content=excluded.content, updated_at=excluded.updated_at',
+      ).bind(uid('pub'), site.id, v.number, p.path, p.kind, p.title, p.description, p.body, p.format, p.content, mtime).run();
+      changedPaths.push(p.path);
+    }
     await env.DB.prepare(
-      'INSERT INTO published_pages (id, site_id, version, path, kind, title, description, body, format, content, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(site_id, path) DO UPDATE SET version=excluded.version, kind=excluded.kind, title=excluded.title, description=excluded.description, body=excluded.body, format=excluded.format, content=excluded.content, updated_at=excluded.updated_at',
-    ).bind(uid('pub'), site.id, v.number, p.path, p.kind, p.title, p.description, p.body, p.format, p.content, mtime).run();
-    changedPaths.push(p.path);
+      'INSERT INTO published_meta (site_id, version, published_at, builtin, redirects, gone) VALUES (?,?,?,?,?,?) ON CONFLICT(site_id) DO UPDATE SET version=excluded.version, published_at=excluded.published_at, builtin=excluded.builtin, redirects=excluded.redirects, gone=excluded.gone',
+    ).bind(site.id, v.number, nowIso(), JSON.stringify(snapshot.builtin), JSON.stringify(snapshot.redirects), JSON.stringify(snapshot.gone)).run();
+    const updatedSite: SiteRow = { ...site, status: 'published', updated_at: nowIso() };
+    await env.DB.prepare('UPDATE sites SET status=?, updated_at=? WHERE id=?').bind('published', updatedSite.updated_at, site.id).run();
+    await logAudit(env.DB, 'publish', `v${v.number}: ${summary}（${snapshot.pages.length} 页，转 ${changedPaths.length} 页）`, actor, site.id);
+    // 清缓存
+    await env.KV.delete(`pubmeta:${site.id}`).catch(() => {});
+    // P1: 发布后自动推 IndexNow（设置 indexnow=true 时）；把变化的页/新 URL 入队
+    if (settings.indexnow === true) {
+      try {
+        const { enqueueIndexNow, runIndexNow } = await import('./feat/seo');
+        const base = `https://${site.domain}`;
+        const urls = snapshot.pages.map((p) => `${base}${p.path === '/' ? '/' : p.path}`);
+        await enqueueIndexNow(env, site, urls);
+        await runIndexNow(env, site).catch(() => {});
+      } catch { /* ignore */ }
+    }
+    // P5: 发布成功通知
+    try {
+      const { notifyEvent } = await import('./feat/notify');
+      await notifyEvent(env, settings, { type: 'publish', site, title: `发布成功：${site.domain} v${v.number}`, text: summary + `（${snapshot.pages.length} 页）`, url: `https://${site.domain}/` }).catch(() => {});
+    } catch { /* ignore */ }
+    return { version: v.number, summary, warnings: check ? check.issues.filter((i) => i.level !== 'info') : [], check: check ?? { ok: true, errors: 0, warns: 0, infos: 0, issues: [], copy_text: '' }, diff };
+  } catch (e) {
+    // 发布中断：记录失败状态，下次重发布补上（不撞号）
+    await env.KV.put(`publish:failed:${site.id}`, JSON.stringify({ number: v.number, error: e instanceof Error ? e.message : String(e) }), { expirationTtl: 3600 }).catch(() => {});
+    throw e;
   }
-  await env.DB.prepare(
-    'INSERT INTO published_meta (site_id, version, published_at, builtin, redirects, gone) VALUES (?,?,?,?,?,?) ON CONFLICT(site_id) DO UPDATE SET version=excluded.version, published_at=excluded.published_at, builtin=excluded.builtin, redirects=excluded.redirects, gone=excluded.gone',
-  ).bind(site.id, v.number, nowIso(), JSON.stringify(snapshot.builtin), JSON.stringify(snapshot.redirects), JSON.stringify(snapshot.gone)).run();
-  const updatedSite: SiteRow = { ...site, status: 'published', updated_at: nowIso() };
-  await env.DB.prepare('UPDATE sites SET status=?, updated_at=? WHERE id=?').bind('published', updatedSite.updated_at, site.id).run();
-  await logAudit(env.DB, 'publish', `v${v.number}: ${summary}（${snapshot.pages.length} 页）`, actor, site.id);
-  // 清缓存
-  await env.KV.delete(`pubmeta:${site.id}`).catch(() => {});
-  return { version: v.number, summary, warnings: check ? check.issues.filter((i) => i.level !== 'info') : [], check: check ?? { ok: true, errors: 0, warns: 0, infos: 0, issues: [], copy_text: '' } };
 }
 
 type CheckIssueLite = { level: string; rule: string; path: string; title: string };

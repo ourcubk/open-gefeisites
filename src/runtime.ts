@@ -64,7 +64,8 @@ export async function findSiteByHost(env: Env, host: string): Promise<{ site: Si
   const others = await env.DB.prepare("SELECT * FROM site_domains WHERE domain = ? OR domain = ? LIMIT 1").bind(h, bare).first<{ site_id: string; role: string }>();
   if (others) {
     const s = await env.DB.prepare('SELECT * FROM sites WHERE id = ?').bind(others.site_id).first<SiteRow & { settings?: string }>();
-    if (s) return { site: s, role: (others.role === 'lang' ? 'lang' : 'other') };
+    // site_domains 里 role=main 的域名作为主域名别名直接服务（如 workers.dev 预览域 + 已绑定自定义域），不 301
+    if (s) return { site: s, role: (others.role === 'lang' ? 'lang' : others.role === 'main' ? 'main' : 'other') };
   }
   // settings.other_domains / languages（兼容未写 site_domains 表的）
   const all = await env.DB.prepare('SELECT * FROM sites').all<SiteRow>();
@@ -801,6 +802,8 @@ function htmlToMarkdownish(html: string): string {
     .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, '\n$1\n')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, '')
+    .replace(/&#(\d+);/g, (_m, n: string) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, n: string) => String.fromCharCode(parseInt(n, 16)))
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
     .replace(/\n{3,}/g, '\n\n')
     .trim();

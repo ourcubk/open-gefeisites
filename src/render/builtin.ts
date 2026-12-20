@@ -1,7 +1,7 @@
 // 发布产物生成：sitemap.xml / robots.txt / llms.txt / llms-full.txt / rss.xml / verify_files
 import type { PageRow, SiteRow } from '../types';
 import { parseJson } from '../types';
-import { canonicalUrl, htmlToText, pageToData, resolveTextVars } from './context';
+import { canonicalUrl, htmlToText, pageToData, resolveTextVars, siteBaseUrl } from './context';
 import { isArchivePage } from './archives';
 
 export interface BuiltinFiles {
@@ -92,7 +92,7 @@ function stripLangPrefix(path: string, languages: Array<{ code?: string; mode?: 
 /** robots.txt：内置规则 + settings.robots_extra；不允许给所有爬虫整站封禁 */
 export function buildRobots(site: SiteRow, settings: Record<string, unknown>): { text: string; errors: string[] } {
   const errors: string[] = [];
-  const base = `https://${site.domain}`;
+  const base = siteBaseUrl(site, settings);
   const lines: string[] = ['User-agent: *', 'Allow: /'];
   const extra = typeof settings.robots_extra === 'string' ? settings.robots_extra : '';
   const custom: string[] = [];
@@ -152,7 +152,7 @@ export function buildLlms(site: SiteRow, settings: Record<string, unknown>, page
     out.push('');
   }
   if (typeof settings.llms_full_txt === 'string' && settings.llms_full_txt.trim()) {
-    out.push('## Full Text', `- [Full content](${`https://${site.domain}`}/llms-full.txt)`, '');
+    out.push('## Full Text', `- [Full content](${siteBaseUrl(site, settings)}/llms-full.txt)`, '');
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
 }
@@ -160,7 +160,7 @@ export function buildLlms(site: SiteRow, settings: Record<string, unknown>, page
 /** rss.xml（settings.rss=true 时生效）：最新 20 篇 kind=post */
 export function buildRss(site: SiteRow, settings: Record<string, unknown>, pages: PageRow[]): string {
   if (settings.rss !== true) return '';
-  const base = `https://${site.domain}`;
+  const base = siteBaseUrl(site, settings);
   const posts = indexablePages(site, settings, pages)
     .filter((p) => p.kind === 'post')
     .map((p) => ({ p, data: pageToData(site, settings, p) }))
@@ -211,7 +211,7 @@ export function buildVerifyFiles(settings: Record<string, unknown>): Record<stri
 export function buildLlmsFull(site: SiteRow, settings: Record<string, unknown>, pages: PageRow[]): string {
   if (typeof settings.llms_full_txt === 'string' && settings.llms_full_txt.trim()) return settings.llms_full_txt;
   if (settings.llms_full_txt !== true) return '';
-  const base = `https://${site.domain}`;
+  const base = siteBaseUrl(site, settings);
   const out: string[] = [`# ${site.name || site.domain}`, ''];
   for (const p of indexablePages(site, settings, pages)) {
     if (isArchivePage(p)) continue;

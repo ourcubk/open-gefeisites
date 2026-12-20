@@ -635,6 +635,17 @@ describe('P9 域名与迁移', () => {
     void b;
   });
 
+  it('site_domains 里 role=main 的别名域名直接服务主站，不 301', async () => {
+    const s = await mkSite('alias-main.test');
+    expect((await publish(s)).ok).toBe(true);
+    const now = new Date().toISOString();
+    await E.DB.prepare('INSERT INTO site_domains (site_id, domain, role, status, created_at) VALUES (?,?,?,?,?)')
+      .bind(s, 'alias-main.workers.dev', 'main', 'bound', now).run();
+    const r = await siteRequest('alias-main.workers.dev', '/');
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain('<h1>首页</h1>');
+  });
+
   it('migration_assess 问卷：未答列出问题、有订单/账号不建议、no_live_data 放行', async () => {
     const r1 = await callTool('migration_assess', {});
     expect(r1.data.questions.length).toBeGreaterThan(0);

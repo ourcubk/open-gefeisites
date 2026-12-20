@@ -135,6 +135,8 @@ export function htmlToText(html: string): string {
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_m, n: string) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, n: string) => String.fromCharCode(parseInt(n, 16)))
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
     .replace(/\s+/g, ' ')
     .trim();
@@ -225,10 +227,11 @@ export function buildPartials(ctx: RenderContext, site: SiteRow, settings: Recor
     head.push(`<link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png">`);
     head.push(`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`);
     head.push(`<link rel="apple-touch-icon" href="/apple-touch-icon.png">`);
+  } else if (iconUrl) {
+    // 没有 brand 时只有 site_icon 这一份图标：输出一个可用链接，不再引用不存在的 favicon-96.png
+    head.push(`<link rel="icon" href="${htmlEscape(iconUrl)}"${iconUrl.endsWith('.svg') ? ' type="image/svg+xml"' : ''}>`);
   } else {
-    head.push(`<link rel="icon" href="${htmlEscape(iconUrl || '/favicon.ico')}" sizes="${iconUrl ? 'any' : '16x16 32x32 48x48'}">`);
-    if (iconUrl) head.push(`<link rel="icon" type="image/svg+xml" href="${htmlEscape(iconUrl)}">`);
-    head.push(`<link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png">`);
+    head.push(`<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">`);
   }
   if (settings.rss === true) head.push(`<link rel="alternate" type="application/rss+xml" title="${htmlEscape(site.name || site.domain)}" href="/rss.xml">`);
   // hreflang：只写该页真有的语言 + x-default。

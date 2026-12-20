@@ -9,7 +9,7 @@ export interface GuideSegment {
 const START = `# 快速上手（5 步建一个站）
 
 1. create_site(domain="example.com", name="My Site", type="tool")
-   → 返回 site_id；已带默认首页草稿与默认主题。
+   → 返回 site_id；已带默认新手主题（layout.html + partials/header.html + partials/footer.html + style.css + script.js）与首页草稿。
 2. get_guide(guide="theme") + get_guide(guide="page") 了解模板变量与 content 字段。
 3. page_upsert(site="example.com", path="/", title="…", description="…", body="<h1>…</h1>…", status="ready")
    page_upsert(site="example.com", path="/faq", kind="page", …)
@@ -101,6 +101,7 @@ settings 可用键（全部可选，未写用默认值）：
 const THEME = `# 主题与模板
 
 主题 = 主题文件（layout.html / partials/*.html / style.css / script.js）。没有默认外观，layout 决定整站骨架。
+create_site 会写入一套「默认新手主题」作为起点（header/footer partial + 极简响应式样式 + 轻量脚本），可直接用 theme_put/theme_edit 改成自己的风格；要和别的站区分开，建议至少改主色与首页文案。
 
 layout.html 必须包含：
 - {{@head}}：输出 <meta charset>、viewport、title、description、og/twitter、canonical、robots、favicon、JSON-LD、head_html 等。
@@ -366,7 +367,7 @@ export function promptTemplates(type: string, kind: string): PromptTemplate[] {
   const goal = kind === 'improve' ? '改进现有站点' : kind === 'seo' ? '提升搜索引擎排名' : '从零建站';
   const base: Record<string, { create: string; improve: string; seo: string }> = {
     game: {
-      create: '你是一个小游戏站站长。用 create_site 建站后，先 theme_put 写游戏风格页面，首页 (/) 直接是游戏入口，配 H1 主关键词、玩法说明、FAQ（content.faq），用 play_game_put 挂游戏来源，加排行榜和分享按钮。',
+      create: '你是一个小游戏站站长。用 create_site 建站后（内置默认新手主题，可直接改），先 theme_put 写游戏风格页面，首页 (/) 直接是游戏入口，配 H1 主关键词、玩法说明、FAQ（content.faq），用 play_game_put 挂游戏来源，加排行榜和分享按钮。',
       improve: '读取 get_site 与 check，优先修复 error；给首页加「玩法/控制/技巧/FAQ」内容块，把游戏加载失败的提示与重试写好，用 page_edit 局部改文案。',
       seo: '围绕主关键词做长尾页（/how-to-play、/tricks），设置 title 60 字符内、description 150 字符内，发布前 check 无 error，申请 IndexNow。',
     },

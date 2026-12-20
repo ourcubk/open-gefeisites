@@ -113,14 +113,13 @@ export function createAdminApp() {
     const name = String(b.name ?? '') || domain;
     await c.env.DB.prepare('INSERT INTO sites (id, domain, name, type, lang, status, settings, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
       .bind(id, domain, name, String(b.type ?? 'content'), String(b.lang ?? 'en'), 'draft', '{}', now, now).run();
-    // 默认主题与首页
-    const { DEFAULT_THEME } = await import('./tools/index');
-    for (const [p, content] of [['layout.html', DEFAULT_THEME.layout], ['style.css', DEFAULT_THEME.css], ['script.js', DEFAULT_THEME.js]] as const) {
-      await putThemeFile(c.env.DB, id, p, content, (await sha256Hex(content)).slice(0, 16), 'admin');
+    // 默认新手主题与首页草稿
+    const { starterThemeFiles, starterHomeBody } = await import('./theme-starter');
+    for (const f of starterThemeFiles()) {
+      await putThemeFile(c.env.DB, id, f.path, f.content, (await sha256Hex(f.content)).slice(0, 16), 'admin');
     }
     await c.env.DB.prepare('INSERT INTO pages (id, site_id, path, kind, title, description, body, format, content, status, version, updated_at, updated_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(uid('pg'), id, '/', 'page', name, '', `<h1>${name}</h1>\n<p>Welcome to ${name}.</p>`, 'html', '{}', 'draft', 1, now, 'admin', now).run();
-    await logAudit(c.env.DB, 'create_site', domain, 'admin', id);
+      .bind(uid('pg'), id, '/', 'page', name, '', starterHomeBody(name), 'html', '{}', 'draft', 1, now, 'admin', now).run();    await logAudit(c.env.DB, 'create_site', domain, 'admin', id);
     return c.redirect(`/admin/sites/${id}`);
   });
 

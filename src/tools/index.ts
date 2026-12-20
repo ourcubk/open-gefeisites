@@ -15,6 +15,7 @@ import { listVersions, latestVersion, getVersion, listIssues } from '../db';
 import { SETTINGS_KEYS, ToolError, uid, nowIso, parseJson, sha256Hex } from '../types';
 import type { PageRow, SiteRow, ThemeFileRow } from '../types';
 import { GUIDE_SEGMENTS } from '../guide';
+import { starterThemeFiles, starterHomeBody } from '../theme-starter';
 
 // ---------------- helpers ----------------
 async function siteOf(args: Record<string, unknown>, ctx: ToolCallContext): Promise<SiteRow> {
@@ -76,13 +77,13 @@ defineTool({
     const site: SiteRow = { id, domain, name, type, lang, status: 'draft', settings: '{}', created_at: now, updated_at: now };
     await ctx.env.DB.prepare('INSERT INTO sites (id, domain, name, type, lang, status, settings, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
       .bind(site.id, site.domain, site.name, site.type, site.lang, site.status, site.settings, site.created_at, site.updated_at).run();
-    // 默认主题：layout + style + script
-    await putThemeFile(ctx.env.DB, id, 'layout.html', DEFAULT_THEME.layout, await sha16(DEFAULT_THEME.layout), ctx.actor);
-    await putThemeFile(ctx.env.DB, id, 'style.css', DEFAULT_THEME.css, await sha16(DEFAULT_THEME.css), ctx.actor);
-    await putThemeFile(ctx.env.DB, id, 'script.js', DEFAULT_THEME.js, await sha16(DEFAULT_THEME.js), ctx.actor);
-    // 默认首页草稿
+    // 默认新手主题：layout + partials/header + partials/footer + style + script
+    for (const f of starterThemeFiles()) {
+      await putThemeFile(ctx.env.DB, id, f.path, f.content, await sha16(f.content), ctx.actor);
+    }
+    // 默认首页草稿（新手模板首页；可直接改文案或整体重写）
     await ctx.env.DB.prepare('INSERT INTO pages (id, site_id, path, kind, title, description, body, format, content, status, version, updated_at, updated_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(uid('pg'), id, '/', 'page', name, '', `<h1>${name}</h1>\n<p>Welcome to ${name}. This is your home page — replace this text with real content.</p>`, 'html', '{}', 'draft', 1, now, ctx.actor, now).run();
+      .bind(uid('pg'), id, '/', 'page', name, '', starterHomeBody(name), 'html', '{}', 'draft', 1, now, ctx.actor, now).run();
     await logAudit(ctx.env.DB, 'create_site', `${domain}（${type}）`, ctx.actor, id);
     return {
       site_id: id,
@@ -90,12 +91,12 @@ defineTool({
       name,
       type,
       status: 'draft',
+      theme: 'starter（默认新手主题：layout.html + partials/header.html + partials/footer.html + style.css + script.js）',
       next_steps: [
-        '调用 get_guide 分段阅读建站指南（guide=site）',
-        '用 page_upsert 写首页内容（path="/"），用 page_upsert 或 page_edit 写其它页面',
-        '用 theme_put 或 theme_edit 改主题（layout.html / partials / style.css / script.js）',
+        '调用 get_guide 分段阅读建站指南（guide=site / theme / page）',
+        '已带默认新手主题与首页草稿：直接用 page_upsert 改内容，theme_put / theme_edit 改成自己的样式',
         '调用 check 做发布前体检，按「必须改」逐条修复',
-        '调用 publish 发布',
+        '调用 publish 发布，再用 preview 验收',
       ],
     };
   },

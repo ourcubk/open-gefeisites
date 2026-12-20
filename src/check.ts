@@ -10,6 +10,7 @@ import { getSettings, normalizePath } from './db';
 import type { PageRow, SiteRow, ThemeFileRow } from './types';
 import { parseJson, uid, nowIso, LEVEL_LABEL, jsSyntaxError } from './types';
 import { aiCrawlersStatus, getAdsTxt, isGonePath } from './feat/seo';
+import { archivePathsFor } from './render/archives';
 
 function cssPalette(css: string): Set<string> {
   const out = new Set<string>();
@@ -87,6 +88,8 @@ export function runCheck(input: CheckInput): CheckResult {
   };
   const only = input.onlyPaths ? new Set(input.onlyPaths.map(normalizePath)) : null;
   const skipEngineName = shouldSkipEngineNameCheck(site, input.env);
+  // 自动归档页路径（发布时生成，不在 pages 表）：站内链接指向它们不算死链
+  const archivePathSet = new Set(archivePathsFor(site, settings, pages));
   const relevant = (path: string) => !only || only.has(normalizePath(path)) || path === '*' || path === '/';
   const layout = theme['layout.html'] ?? '';
   const allThemeText = Object.values(theme).join('\n');
@@ -179,6 +182,8 @@ export function runCheck(input: CheckInput): CheckResult {
       }
       const targetPage = pages.find((x) => x.path === target);
       if (!targetPage) {
+        // 自动生成的归档页（标签 / 分类 / 年份 / 分页）不是 pages 表里的行，链接它们是合法目标
+        if (archivePathSet.has(target)) continue;
         add('dead_link', 'error', p.path, `死链：${target}`, `页面 ${p.path}`, `站内链接 ${h} 没有任何页面。`, '改链接为存在的页面，或先建好目标页。');
       } else if (targetPage.status === 'draft') {
         add('link_to_draft', 'error', p.path, `链接到草稿页：${target}`, `页面 ${p.path}`, `链接 ${h} 指向草稿页，草稿不会发布，访客点了 404。`, `把 ${target} 的状态改为 ready，或先删掉这个链接。`);

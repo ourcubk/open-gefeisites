@@ -83,6 +83,7 @@ settings 可用键（全部可选，未写用默认值）：
 - launch_checklist：上线清单打勾状态；robots_mode：robots 模式；mail_domain / mail_auto：发信域名与自动开通状态
 - contact_email：联系邮箱；tickets：{ email_notify } 工单邮件；inbox：来信收件箱配置
 - domain_change：{ from, to, at } 换域名记录；sticky_notes：内部备注；member_daily_checked_at：日期口径
+- archives：内容站自动归档页（标签 /tags/<tag>、分类 /category/<cat>、年份 /archive/<year>、/archive 索引，含分页 /page/2）；{ enabled?, page_size?: 10, tag_base?, category_base?, archive_base?, items?: ['tag','category','archive'] }，传 false 关闭。默认开启（有 kind=post 文章时生成）
 - www_policy：www 相关补充；share_record_defaults：分享预览默认文案/图（share_record 缺省）
 - verify_files 仍是最推荐写法：{ "/googleXXXX.html": "google-site-verification: …", "/BingSiteAuth.xml": "…", "/naverXXXX.html": "…", "/.well-known/security.txt": "…" }
 - 另有 verify 相关：/apple-app-site-association、/assetlinks.json、/.well-known/apple-developer-merchantid-domain-association 等
@@ -119,10 +120,18 @@ layout.html 必须包含：
 列表：
 - {{ pages }}：全部可发布页面（每项有 path/title/description/url/date/kind/tags/category）
 - {{ posts }}：kind=post 的页面（按日期倒序）
+- {{ tags }} / {{ categories }} / {{ archive_years }}：归档索引（每项有 name/slug/url/count），如 {{#each tags}}<a href="{{ url }}">{{ name }} ({{ count }})</a>{{/each}}
+  （自动归档页 /tags/<标签>、/category/<分类>、/archive/<年>、/archive 由发布时生成，见站点设置 archives）
 
 {{#each posts}}
   <li><a href="{{ this.path }}">{{ this.title }}</a> <time>{{ this.date }}</time></li>
 {{/each}}
+
+列表查询（写在 {{#each}} 表达式上用 | 串联；支持 where / sort / limit / offset / reverse）：
+- 按标签筛：{{#each posts | where:tags=seo}}…{{/each}}（tags 是数组，命中即包含；也可 where:category=Tech、where:kind=post）
+- 排序：{{#each posts | sort:-date}}（- 为倒序；也可 sort:title）
+- 分页：{{#each posts | sort:-date | limit:10 | offset:10}}（第二页：offset 10）
+- 组合：{{#each posts | where:tags=seo | sort:-date | limit:5}}…{{/each}}
 
 {{#if page.kind}}
   <p>{{ page.kind }}</p>
@@ -131,7 +140,7 @@ layout.html 必须包含：
 {{/if}}
 在每个循环里：this 是当前项；@index / @first / @last 可用。
 
-过滤器：{{ page.title | upper }}、{{ site.description | strip_html | truncate:120 }}、{{ page.content | json }}、{{ x | default:'—' }}、{{ x | url }}、{{ page.date | date }}、{{ year | year }}。
+过滤器：{{ page.title | upper }}、{{ site.description | strip_html | truncate:120 }}、{{ page.content | json }}、{{ x | default:'—' }}、{{ x | url }}、{{ page.date | date }}、{{ year | year }}、{{ posts | where:tags=seo | limit:10 }}（列表过滤器也可在 {{ }} 里用）。
 
 局部片段：partials/header.html 写好之后，在 layout 里写 {{@header}} 即可引入（自动注入为页面渲染函数，能读同样变量）。
 

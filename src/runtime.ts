@@ -3,6 +3,7 @@ import type { Env, PageRow, SiteRow } from './types';
 import { parseJson, sha256Hex, nowIso } from './types';
 import { getSettings } from './db';
 import { renderPage, DEFAULT_LAYOUT } from './render/context';
+import { buildArchivePages } from './render/archives';
 import { buildAll, isFileLikePath } from './render/builtin';
 import { THEME_PREFIX } from './paths';
 import { verifyPreview, PREVIEW_TTL_MS } from './publish';
@@ -704,12 +705,14 @@ async function servePreviewPage(env: Env, site: SiteRow, settings: Record<string
   }
   const pages = await readWorkingPages(env, site.id);
   const theme = await readWorkingTheme(env, site.id);
-  const page = pages.find((p) => p.path === clean);
+  // 预览也能看到发布时自动生成的归档页（标签 / 分类 / 年份 / 分页）
+  const allWorking = [...pages, ...buildArchivePages(site, settings, pages)];
+  const page = allWorking.find((p) => p.path === clean);
   if (!page) {
     return notFound(String(settings.not_found_description ?? 'The page you are looking for does not exist.'), true);
   }
   let html = renderPage({
-    site, settings, baseUrl: '', page, allPages: pages.map((p) => ({ ...p, status: 'ready' })), theme, lang: site.lang, build: null, preview: true,
+    site, settings, baseUrl: '', page, allPages: allWorking.map((p) => ({ ...p, status: 'ready' })), theme, lang: site.lang, build: null, preview: true,
   });
   // 预览内资源路径改写：/_theme/style.css → /__preview/<id>/style.css?exp&sig
   const prefix = `${url.origin}/__preview/${site.id}`;

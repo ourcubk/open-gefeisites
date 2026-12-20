@@ -130,6 +130,35 @@ const FILTERS: Record<string, FilterFn> = {
     return m ? m[1] : s;
   },
   year: () => new Date().getFullYear(),
+  // ---- 列表查询（内容站文章筛选 / 排序 / 分页）：{{#each posts | where:tags=seo | sort:-date | limit:10 | offset:10}} ----
+  where: (v, arg) => {
+    if (!Array.isArray(v) || !arg) return v;
+    const eq = arg.indexOf('=');
+    if (eq < 0) return v;
+    const field = arg.slice(0, eq).trim();
+    const want = arg.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+    if (!field) return v;
+    return v.filter((item) => {
+      const got = getPath(item, field);
+      if (Array.isArray(got)) return got.some((x) => toStr(x).toLowerCase() === want);
+      return toStr(got).toLowerCase() === want;
+    });
+  },
+  sort: (v, arg) => {
+    if (!Array.isArray(v) || !arg) return v;
+    const desc = arg.startsWith('-');
+    const field = desc ? arg.slice(1) : arg;
+    if (!field) return v;
+    const cmp = (a: unknown, b: unknown): number => {
+      if (typeof a === 'number' && typeof b === 'number') return a - b;
+      const sa = toStr(a), sb = toStr(b);
+      return sa < sb ? -1 : sa > sb ? 1 : 0;
+    };
+    return [...v].sort((a, b) => cmp(getPath(a, field), getPath(b, field)) * (desc ? -1 : 1));
+  },
+  limit: (v, arg) => (Array.isArray(v) ? v.slice(0, Math.max(0, Number(arg) || 0)) : v),
+  offset: (v, arg) => (Array.isArray(v) ? v.slice(Math.max(0, Number(arg) || 0)) : v),
+  reverse: (v) => (Array.isArray(v) ? [...v].reverse() : v),
 };
 
 export type PartialValue = string | ((ctx: Record<string, unknown>) => string);

@@ -5,6 +5,7 @@ import {
 import { runCheck, syncIssues, themeFromRows, type CheckResult } from './check';
 import { buildAll, buildVerifyFiles } from './render/builtin';
 import { DEFAULT_LAYOUT, canonicalUrl, htmlToText } from './render/context';
+import { buildArchivePages } from './render/archives';
 import { shingles, jaccard, BUILTIN_PATHS } from './paths';
 import type { Env, IssueRow, PageRow, SiteRow, VersionRow } from './types';
 import { parseJson, uid, nowIso, ToolError, sha256Hex } from './types';
@@ -137,15 +138,18 @@ export function collectSnapshot(site: SiteRow, settings: Record<string, unknown>
   const live = pages.filter((p) => !p.deleted_at && (p.status === 'ready' || (p.status as string) === 'published'));
   const themeOut: Record<string, string> = { ...theme };
   if (!themeOut['layout.html']) themeOut['layout.html'] = DEFAULT_LAYOUT;
-  // 内置产物基于全部未删除页面生成（sitemap 只含可发布页）
-  const builtin = buildAll(settings, site, pages) as unknown as Record<string, unknown>;
-  const { redirects } = validateRedirects(settings, pages);
+  // 内容站自动归档页（标签 / 分类 / 年份 + 分页 + /archive 索引）：随发布写入快照与 published_pages，sitemap 自动收录
+  const archives = buildArchivePages(site, settings, live);
+  const liveWithArchives = [...live, ...archives];
+  // 内置产物基于全部未删除页面生成（sitemap 只含可发布页；归档页也是可发布页，会被 sitemap 收录）
+  const builtin = buildAll(settings, site, liveWithArchives) as unknown as Record<string, unknown>;
+  const { redirects } = validateRedirects(settings, liveWithArchives);
   const gone = Array.isArray(settings.gone_paths) ? (settings.gone_paths as string[]).map(normalizePath) : [];
   return {
     site: { id: site.id, domain: site.domain, name: site.name, type: site.type, lang: site.lang },
     settings,
     theme: themeOut,
-    pages: live.map((p) => ({
+    pages: liveWithArchives.map((p) => ({
       path: p.path, kind: p.kind, title: p.title, description: p.description, body: p.body,
       format: p.format, content: p.content, updated_at: p.updated_at,
     })),

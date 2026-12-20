@@ -197,6 +197,7 @@ export const SETTINGS_KEYS = [
   'contact_email',
   'domain_change',    // { from, to, at } 换域名记录
   'sticky_notes',     // 内部备注
+  'archives',         // 内容站归档页 { enabled?, page_size?, tag_base?, category_base?, archive_base?, items? }；false 关闭
 ] as const;
 
 export type SiteSettings = Partial<Record<(typeof SETTINGS_KEYS)[number], unknown>>;

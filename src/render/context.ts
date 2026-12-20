@@ -3,6 +3,7 @@ import type { Env, PageRow, SiteRow } from '../types';
 import { parseJson } from '../types';
 import { jsonLdType } from '../paths';
 import { htmlEscape, renderTemplate, stripTemplateSyntax, type Partials } from './template';
+import { archiveIndex } from './archives';
 
 export interface PageData {
   path: string;
@@ -40,6 +41,10 @@ export interface RenderContext {
   posts: PostItem[];
   /** 全部可发布页（不按当前语言过滤；hreflang 查找用） */
   allPages?: PostItem[];
+  /** 归档索引（标签 / 分类 / 年份）：模板里 {{#each tags}} / {{#each categories}} / {{#each archive_years}} */
+  tags?: Array<{ name: string; slug: string; url: string; count: number }>;
+  categories?: Array<{ name: string; slug: string; url: string; count: number }>;
+  archive_years?: Array<{ name: string; slug: string; url: string; count: number }>;
   year: number;
   lang: string;
   build: number | null;
@@ -402,16 +407,23 @@ export function renderPage(opts: {
   void pageLang;
   const allPosts: PostItem[] = allPages
     .filter((p) => p.status === 'ready' || (p.status as string) === 'published')
+    // 自动生成的归档页不进入 pages/posts 列表（避免出现在导航里；它们用 tags/categories/archive_years 索引访问）
+    .filter((p) => !parseJson<Record<string, unknown>>(p.content, {}).archive)
     .map((p) => ({ ...postToItem(site, settings, p), lang: String(parseJson<Record<string, unknown>>(p.content, {}).lang ?? '') }));
   const posts: PostItem[] = allPosts.filter((p) => (languages.length ? (p.lang === '' || p.lang === currentLang) : true));
   // 全部页面（用于 hreflang 查找其它语言版本；不受当前语言过滤影响）
   const allPagesList: PostItem[] = allPosts;
+  const postItems = posts.filter((p) => p.kind === 'post');
+  const archiveIdx = archiveIndex(settings, postItems.map((p) => ({ tags: p.tags, category: p.category, date: p.date })));
   const ctx: RenderContext = {
     site: siteToRecord(site, settings, opts.baseUrl),
     page: pageData,
     pages: languages.length ? posts : allPosts,
-    posts: posts.filter((p) => p.kind === 'post'),
+    posts: postItems,
     allPages: allPagesList,
+    tags: archiveIdx.tags,
+    categories: archiveIdx.categories,
+    archive_years: archiveIdx.years,
     year: new Date().getFullYear(),
     lang: opts.lang ?? currentLang ?? site.lang ?? 'en',
     build: opts.build ?? null,

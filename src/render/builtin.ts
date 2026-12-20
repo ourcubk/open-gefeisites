@@ -2,6 +2,7 @@
 import type { PageRow, SiteRow } from '../types';
 import { parseJson } from '../types';
 import { canonicalUrl, htmlToText, pageToData, resolveTextVars } from './context';
+import { isArchivePage } from './archives';
 
 export interface BuiltinFiles {
   robots: string;
@@ -133,10 +134,12 @@ export function buildLlms(site: SiteRow, settings: Record<string, unknown>, page
   const desc = home?.description || (settings.site_description as string) || '';
   if (desc) out.push(`> ${desc}`, '');
   if (typeof settings.llms_txt_extra === 'string' && settings.llms_txt_extra.trim()) out.push(settings.llms_txt_extra.trim(), '');
+  // 自动生成的归档页不列进 llms.txt（sitemap 照常收录）
+  const listed = idx.filter((p) => !isArchivePage(p));
   const groups: Array<[string, PageRow[]]> = [
-    ['Pages', idx.filter((p) => p.kind === 'page' || p.kind === 'legal')],
-    ['Tools', idx.filter((p) => p.kind === 'tool' || p.kind === 'game')],
-    ['Posts', idx.filter((p) => p.kind === 'post')],
+    ['Pages', listed.filter((p) => p.kind === 'page' || p.kind === 'legal')],
+    ['Tools', listed.filter((p) => p.kind === 'tool' || p.kind === 'game')],
+    ['Posts', listed.filter((p) => p.kind === 'post')],
   ];
   for (const [label, list] of groups) {
     if (!list.length) continue;
@@ -211,6 +214,7 @@ export function buildLlmsFull(site: SiteRow, settings: Record<string, unknown>, 
   const base = `https://${site.domain}`;
   const out: string[] = [`# ${site.name || site.domain}`, ''];
   for (const p of indexablePages(site, settings, pages)) {
+    if (isArchivePage(p)) continue;
     const data = pageToData(site, settings, p);
     out.push(`## ${data.title || p.path}`, '', `URL: ${base}${p.path === '/' ? '/' : p.path}`, '');
     if (data.description) out.push(data.description, '');

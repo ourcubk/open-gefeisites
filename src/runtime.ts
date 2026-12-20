@@ -88,6 +88,7 @@ export async function findSiteByHost(env: Env, host: string): Promise<{ site: Si
 /** 资源（R2）直出：/_assets/<key>；cache-control 长缓存 */
 export async function serveAsset(env: Env, siteId: string, key: string): Promise<Response> {
   try {
+    if (!env.R2) return new Response('Not Found', { status: 404 });
     // 兼容两种 key：site_assets.key（brand/… 或 assets/<siteId>/<path>）与原样 key
     let obj = await env.R2.get(key);
     if (!obj && !key.startsWith('assets/') && !key.startsWith('brand/')) obj = await env.R2.get(assetR2Key(siteId, '/' + key));
@@ -170,6 +171,7 @@ export async function handleSiteRequest(request: Request, env: Env, opts: { prev
     const bytes = new Uint8Array(body);
     const ct = request.headers.get('content-type') || spec.content_type || guessAssetType(spec.path);
     const now = nowIso();
+    if (!env.R2) return new Response(JSON.stringify({ error: 'R2 not bound', hint: '在 Cloudflare 开通 R2 并在 wrangler.toml 绑定 R2 bucket 后重试' }), { status: 503, headers: { 'content-type': 'application/json' } });
     // key 约定：assets/<siteId>/<path>（与 asset_put 一致），upload 的 path 不带前导 / 时归一化
     await env.R2.put(assetR2Key(site.id, spec.path.startsWith('/') ? spec.path : '/' + spec.path), bytes, { httpMetadata: { contentType: ct } });
     const pth = spec.path.startsWith('/') ? spec.path : '/' + spec.path;

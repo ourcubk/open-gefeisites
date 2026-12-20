@@ -277,7 +277,7 @@ export async function publishSite(env: Env, site: SiteRow, actor: string, opts: 
   if (redir.errors.length) {
     throw new ToolError('bad_input', `设置里有错误，无法发布：${redir.errors.join('；')}`, '用 update_site 修正 settings.redirects 后再发布。');
   }
-  const check = opts.skipCheck ? null : runCheck({ site, settings, pages: allPages, theme });
+  const check = opts.skipCheck ? null : runCheck({ site, settings, pages: allPages, theme, env: env as unknown as { ENGINE_NAME_CHECK?: string } });
   if (check) await syncIssues(env.DB, site.id, check);
   if (check && !check.ok) {
     // P5: 体检阻断时通知

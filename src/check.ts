@@ -8,7 +8,7 @@ import {
 } from './paths';
 import { getSettings, normalizePath } from './db';
 import type { PageRow, SiteRow, ThemeFileRow } from './types';
-import { parseJson, uid, nowIso, LEVEL_LABEL } from './types';
+import { parseJson, uid, nowIso, LEVEL_LABEL, jsSyntaxError } from './types';
 import { aiCrawlersStatus, getAdsTxt, isGonePath } from './feat/seo';
 
 function cssPalette(css: string): Set<string> {
@@ -58,9 +58,24 @@ export interface CheckInput {
   others?: Array<{ domain: string; text: string; css: string }>;
   /** 指定只查某些路径（增量体检） */
   onlyPaths?: string[];
+  /** 环境变量（ENGINE_NAME_CHECK 等） */
+  env?: { ENGINE_NAME_CHECK?: string };
 }
 
 const ENGINE_NAMES = ['gefeisites', 'open-gefeisites', 'gef eisites', 'gfs 引擎', 'web.cafe'];
+
+/**
+ * 是否跳过「引擎名」体检：
+ * - 默认校验（ENGINE_NAME_CHECK 未设置 / 'true'）
+ * - ENGINE_NAME_CHECK === 'false' → 全局跳过
+ * - 域名为 open-gefeisites 项目站本身（含 open-gefeisites / opengefeisites）→ 跳过，
+ *   因为这类站就是引擎自己的文档/宣传站，站点名/域名必然含引擎名。
+ */
+export function shouldSkipEngineNameCheck(site: Pick<SiteRow, 'domain'>, env?: { ENGINE_NAME_CHECK?: string }): boolean {
+  if (env?.ENGINE_NAME_CHECK !== undefined && String(env.ENGINE_NAME_CHECK).toLowerCase() === 'false') return true;
+  const d = String(site.domain ?? '').toLowerCase();
+  return d.includes('open-gefeisites') || d.includes('opengefeisites');
+}
 
 export function runCheck(input: CheckInput): CheckResult {
   const { site, settings } = input;
@@ -71,6 +86,7 @@ export function runCheck(input: CheckInput): CheckResult {
     issues.push({ rule, level, path, title, where, why, how });
   };
   const only = input.onlyPaths ? new Set(input.onlyPaths.map(normalizePath)) : null;
+  const skipEngineName = shouldSkipEngineNameCheck(site, input.env);
   const relevant = (path: string) => !only || only.has(normalizePath(path)) || path === '*' || path === '/';
   const layout = theme['layout.html'] ?? '';
   const allThemeText = Object.values(theme).join('\n');
@@ -170,13 +186,15 @@ export function runCheck(input: CheckInput): CheckResult {
         add('link_to_offline', 'error', p.path, `链接到已下线页：${target}`, `页面 ${p.path}`, `链接 ${h} 指向已下线页面。`, '恢复该页或改链接。');
       }
     }
-    // 引擎名字
-    const textAll = `${p.title}\n${p.description}\n${htmlToText(bodyHtml)}`.toLowerCase();
-    for (const name of ENGINE_NAMES) {
-      if (textAll.includes(name)) {
-        add('engine_name_in_content', 'error', p.path, `页面出现引擎名字「${name}」`, `页面 ${p.path}`, '页面内容不应出现建站引擎的名字，会暴露站群特征。', '删掉或改写这段文字。');
-        passedEngineName.add(p.path);
-        break;
+    // 引擎名字（项目站 / ENGINE_NAME_CHECK=false 时跳过）
+    if (!skipEngineName) {
+      const textAll = `${p.title}\n${p.description}\n${htmlToText(bodyHtml)}`.toLowerCase();
+      for (const name of ENGINE_NAMES) {
+        if (textAll.includes(name)) {
+          add('engine_name_in_content', 'error', p.path, `页面出现引擎名字「${name}」`, `页面 ${p.path}`, '页面内容不应出现建站引擎的名字，会暴露站群特征。', '删掉或改写这段文字。');
+          passedEngineName.add(p.path);
+          break;
+        }
       }
     }
     // P2: 页面里写死引擎默认路径 / 自带占位（如 _theme/style.css 之外的引擎内部符号）
@@ -185,7 +203,7 @@ export function runCheck(input: CheckInput): CheckResult {
     }
   }
   // ---- 模板：引擎名字 ----
-  if (only === null) {
+  if (only === null && !skipEngineName) {
     const tplLower = allThemeText.toLowerCase();
     for (const name of ENGINE_NAMES) {
       if (tplLower.includes(name)) {
@@ -193,6 +211,8 @@ export function runCheck(input: CheckInput): CheckResult {
         break;
       }
     }
+  }
+  if (only === null) {
     // 模板引用了不存在的 partial
     for (const [path, content] of Object.entries(theme)) {
       if (!path.endsWith('.html')) continue;
@@ -223,16 +243,23 @@ export function runCheck(input: CheckInput): CheckResult {
     const expandedCss = expandVar(css);
     const colors = new Set((expandedCss.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)/g) ?? []).map((c) => normalizeColor(c)).filter(Boolean) as string[]);
     if (!isTailwind && colors.size > 12) add('design_colors_many', 'info', 'theme:style.css', '颜色太多', '主题文件 style.css', `样式里出现 ${colors.size} 种颜色（建议 ≤12），视觉会显得杂乱。`, '收敛配色：定义 CSS 变量，只保留主色、辅色、文字、背景等。');
+    // 系统字体栈（无需 @font-face/link 加载，访客本机就有或优雅回退）— 不计入「字体太多」也不报「未加载」
+    const SYSTEM_FONTS = new Set([
+      '-apple-system', 'blinkmacsystemfont', 'segoe ui', 'roboto', 'helvetica', 'helvetica neue', 'arial', 'verdana', 'tahoma',
+      'trebuchet ms', 'georgia', 'times', 'times new roman', 'courier', 'courier new', 'consolas', 'menlo', 'monaco',
+      'noto sans sc', 'noto sans', 'noto serif sc', 'pingfang sc', 'hiragino sans gb', 'microsoft yahei', 'simsun', 'simhei',
+      'wenquanyi micro hei', 'source han sans sc', 'san francisco', 'sf pro text', 'ubuntu', 'segoe ui variable',
+    ]);
     const GENERIC_FONTS = new Set(['sans-serif', 'serif', 'monospace', 'system-ui', 'ui-monospace', 'ui-sans-serif', 'ui-serif', 'cursive', 'fantasy', 'inherit', 'initial', 'unset', 'revert']);
     const fonts = new Set<string>();
     for (const m of css.matchAll(/font-family\s*:\s*([^;}]+)/gi)) {
       for (const part of m[1].split(',')) {
         const f = part.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
-        if (f && !GENERIC_FONTS.has(f) && !f.startsWith('var(')) fonts.add(f);
+        if (f && !GENERIC_FONTS.has(f) && !SYSTEM_FONTS.has(f) && !f.startsWith('var(')) fonts.add(f);
       }
     }
     if (!isTailwind && fonts.size > 3) add('design_fonts_many', 'info', 'theme:style.css', '字体太多', '主题文件 style.css', `用了 ${fonts.size} 种字体族（建议 ≤3），加载慢且不统一。`, '统一为 1-2 种字体族。');
-    // P2: 字体加载检查：用了 font-family 名字但没有 @font-face / link / @import 加载
+    // P2: 字体加载检查：用了 font-family 名字但没有 @font-face / link / @import 加载（系统字体栈不报）
     const fontFamily = [...fonts];
     if (fontFamily.length) {
       for (const f of fontFamily) {
@@ -258,11 +285,10 @@ export function runCheck(input: CheckInput): CheckResult {
     // CSS 语法粗检：未闭合括号
     const open = (css.match(/\{/g) ?? []).length; const close = (css.match(/\}/g) ?? []).length;
     if (theme['style.css'] !== undefined && open !== close) add('css_unbalanced', 'error', 'theme:style.css', 'style.css 花括号不配对', '主题文件 style.css', `出现 ${open} 个 { 与 ${close} 个 }，CSS 会整段失效。`, '检查 style.css，补上缺失的花括号。');
-    // script.js 语法粗检：用 Function 尝试解析
+    // script.js 语法粗检：Workers 运行时禁止 eval/new Function（EvalError），改用纯 JS 括号/引号配平检查
     if (theme['script.js'] !== undefined) {
-      try { new Function(theme['script.js']); } catch (e) {
-        add('js_syntax', 'error', 'theme:script.js', 'script.js 语法错误', '主题文件 script.js', String(e).slice(0, 120), '修正 script.js 语法后重新 theme_put。');
-      }
+      const jsErr = jsSyntaxError(theme['script.js']);
+      if (jsErr) add('js_syntax', 'error', 'theme:script.js', 'script.js 语法错误', '主题文件 script.js', jsErr, '修正 script.js 语法后重新 theme_put。');
     }
     // P2: JSON-LD 语法检查（主题或页面里手写 ld+json 能被 JSON.parse）
     for (const [path, content] of Object.entries(theme)) {
@@ -353,10 +379,12 @@ export function runCheck(input: CheckInput): CheckResult {
     if (!sitemap.includes('<urlset')) add('sitemap_invalid', 'error', 'sitemap.xml', 'sitemap 无法生成', '页面列表', '没有可发布的页面，sitemap 为空。', '至少把首页状态改为 ready。');
     const llms = buildLlms(site, settings, pages);
     const llmsLower = llms.toLowerCase();
-    for (const name of ENGINE_NAMES) {
-      if (llmsLower.includes(name)) {
-        add('engine_name_in_llms', 'error', 'llms.txt', `llms.txt 出现引擎名字「${name}」`, '站点设置 llms_txt / llms_txt_extra', '引擎名字会被 AI 助手读到并归因。', '删掉 llms.txt 里的引擎名字。');
-        break;
+    if (!skipEngineName) {
+      for (const name of ENGINE_NAMES) {
+        if (llmsLower.includes(name)) {
+          add('engine_name_in_llms', 'error', 'llms.txt', `llms.txt 出现引擎名字「${name}」`, '站点设置 llms_txt / llms_txt_extra', '引擎名字会被 AI 助手读到并归因。', '删掉 llms.txt 里的引擎名字。');
+          break;
+        }
       }
     }
   }
@@ -405,10 +433,12 @@ export function runCheck(input: CheckInput): CheckResult {
       if (hit) add('gone_path_has_page', 'warn', g, `gone_paths 里 ${g} 还有在线页面`, `页面 ${hit.path}`, '页面还在可发布状态，但 gone_paths 会把它变成 410，访客打不开。', '删掉这个页面 / 改为 draft，或从 gone_paths 移除。');
     }
     // 设置里的引擎名字（head_html / footer_html）
-    for (const k of ['head_html', 'footer_html', 'head_html_top'] as const) {
-      const v = settings[k];
-      if (typeof v === 'string') {
-        for (const name of ENGINE_NAMES) if (v.toLowerCase().includes(name)) add('engine_name_in_settings', 'error', `settings.${k}`, `设置 ${k} 出现引擎名字`, `站点设置 ${k}`, '访客页面会带上引擎名字，暴露站群。', '删掉引擎名字。');
+    if (!skipEngineName) {
+      for (const k of ['head_html', 'footer_html', 'head_html_top'] as const) {
+        const v = settings[k];
+        if (typeof v === 'string') {
+          for (const name of ENGINE_NAMES) if (v.toLowerCase().includes(name)) add('engine_name_in_settings', 'error', `settings.${k}`, `设置 ${k} 出现引擎名字`, `站点设置 ${k}`, '访客页面会带上引擎名字，暴露站群。', '删掉引擎名字。');
+        }
       }
     }
     // 站点有 PWA 但没图标

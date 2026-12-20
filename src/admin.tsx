@@ -370,7 +370,7 @@ export function createAdminApp() {
     const settings = getSettings(site);
     const pages = await listPages(c.env.DB, site.id);
     const theme = themeFromRows(await listThemeFiles(c.env.DB, site.id));
-    const result = runCheck({ site, settings, pages, theme });
+    const result = runCheck({ site, settings, pages, theme, env: c.env as unknown as { ENGINE_NAME_CHECK?: string } });
     await syncIssues(c.env.DB, site.id, result);
     const issues = await listIssues(c.env.DB, site.id);
     const open = issues.filter((i) => i.status === 'open');

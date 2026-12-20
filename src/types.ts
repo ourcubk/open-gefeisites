@@ -3,13 +3,15 @@
 export interface Env {
   DB: D1Database;
   KV: KVNamespace;
-  R2: R2Bucket;
+  R2?: R2Bucket;
   ADMIN_PATH?: string;
   PREVIEW_ORIGIN?: string;
   DEFAULT_DOMAIN?: string;
   ENGINE_VERSION?: string;
   ADMIN_PASSWORD?: string; // 后台登录密码（不在仓库里；wrangler secret 或 .dev.vars）
   ALLOW_DEV_TOKEN?: string;
+  /** 引擎名体检开关：默认 'true'（校验页面/主题/llms/settings 是否出现引擎名）；'false' 关闭全部引擎名检测 */
+  ENGINE_NAME_CHECK?: string;
   /** 资源绑定：可选 SiteStore Durable Object（P10）；测试环境通常没有 */
   SITE_STORE?: DurableObjectNamespace;
   /** 测试用可注入 fetch（mock 通知/上游） */
@@ -256,6 +258,72 @@ export async function sha256Hex(s: string): Promise<string> {
 /** 主题文件 sha：前 16 位足够比对 */
 export async function fileSha(content: string): Promise<string> {
   return (await sha256Hex(content)).slice(0, 16);
+}
+
+/**
+ * P2: 纯 JS 语法校验（不依赖 `new Function` / eval）。
+ * Workers 运行时禁止对字符串做代码生成（EvalError: Code generation from strings disallowed），
+ * 所以不能用 `new Function(code)` 做解析；这里用括号/引号/模板字符串配平 + 常见结构粗检，
+ * 语法级错误（未闭合字符串、括号、注释）能拦住；运行时类型错误由浏览器 devtool 报。
+ */
+export function jsSyntaxError(code: string): string | null {
+  const src = String(code ?? '');
+  if (!src.trim()) return null;
+  const stack: string[] = [];
+  const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+  const msg = (line: number, text: string) => `语法错误（第 ${line} 行）：${text}`;
+  const lineOf = (i: number) => src.slice(0, i).split('\n').length;
+  let i = 0;
+  let prev = '';
+  // 扫描一遍：字符串 / 模板字符串 / 正则 / 注释 都跳过，只跟踪括号
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    // 行注释
+    if (ch === '/' && next === '/') { const e = src.indexOf('\n', i); i = e < 0 ? src.length : e + 1; continue; }
+    // 块注释
+    if (ch === '/' && next === '*') { const e = src.indexOf('*/', i + 2); if (e < 0) return msg(lineOf(i), '块注释 /* 未闭合'); i = e + 2; continue; }
+    // 字符串
+    if (ch === '"' || ch === "'") {
+      const q = ch; i++;
+      while (i < src.length && src[i] !== q) { if (src[i] === '\\') i += 2; else i++; }
+      if (i >= src.length) return msg(lineOf(i), `字符串 ${q} 未闭合`);
+      i++; prev = 'str'; continue;
+    }
+    // 模板字符串（含 ${} 内嵌表达式，简单按括号配对）
+    if (ch === '`') {
+      const start = i; i++;
+      let depth = 0;
+      while (i < src.length) {
+        if (src[i] === '\\') { i += 2; continue; }
+        if (src[i] === '$' && src[i + 1] === '{') { depth++; i += 2; continue; }
+        if (src[i] === '}' && depth > 0) { depth--; i++; continue; }
+        if (src[i] === '`' && depth === 0) { i++; break; }
+        i++;
+      }
+      if (i >= src.length && src.slice(-1) !== '`') return msg(lineOf(start), '模板字符串 ` 未闭合');
+      prev = 'str'; continue;
+    }
+    // 正则字面量：仅在前一个 token 不是标识符/右括号时（否则是除号），简单判定避免误判
+    if (ch === '/' && !/[A-Za-z0-9_$)\]]/.test(prev)) {
+      i++;
+      while (i < src.length && src[i] !== '/') { if (src[i] === '\\') i += 2; else if (src[i] === '\n') return msg(lineOf(i), '正则字面量 / 未闭合'); else i++; }
+      i++;
+      while (i < src.length && /[a-z]/i.test(src[i])) i++;
+      prev = 'regex'; continue;
+    }
+    if (ch in pairs) { stack.push(ch); prev = ch; i++; continue; }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      const top = stack.pop();
+      if (!top || pairs[top] !== ch) return msg(lineOf(i), `括号不配对：多了一个 ${ch}`);
+      prev = ch; i++; continue;
+    }
+    if (/[A-Za-z0-9_$]/.test(ch)) { prev = 'id'; i++; continue; }
+    if (!/\s/.test(ch)) prev = ch;
+    i++;
+  }
+  if (stack.length) return msg(lineOf(src.length), `括号未闭合：缺少 ${stack[stack.length - 1] === '(' ? ')' : stack[stack.length - 1] === '[' ? ']' : '}'}`);
+  return null;
 }
 
 export function jsonResponse(data: unknown, status = 200, headers: Record<string, string> = {}): Response {

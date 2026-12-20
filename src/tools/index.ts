@@ -545,7 +545,7 @@ defineTool({
     const theme = themeFromRows(await listThemeFiles(ctx.env.DB, site.id));
     const onlyPaths = arrayArg(args.only_paths)?.map(String);
     const others = await othersForSimilarity(ctx.env.DB, site.id);
-    const result: CheckResult = runCheck({ site, settings, pages, theme, others, onlyPaths });
+    const result: CheckResult = runCheck({ site, settings, pages, theme, others, onlyPaths, env: ctx.env as unknown as { ENGINE_NAME_CHECK?: string } });
     await syncIssues(ctx.env.DB, site.id, result);
     return {
       site_id: site.id, domain: site.domain, ok: result.ok,
@@ -633,6 +633,7 @@ defineTool({
     const v = validateAsset(path, ctRaw, rawBytes);
     if (!v.ok) throw new ToolError('bad_input', v.reason ?? '素材不合法', '支持图片/文本/字体/PDF/音视频，单文件 ≤10MB。');
     const ct = v.contentType;
+    if (!ctx.env.R2) throw new ToolError('bad_input', 'R2 未绑定，无法保存素材', '在 Cloudflare 开通 R2 并在 wrangler.toml 绑定 [[r2_buckets]] 后重试，或先不传素材。');
     await ctx.env.R2.put(assetKey(site.id, path), content, { httpMetadata: { contentType: ct } });
     const meta: Record<string, number> = {};
     if (ct.startsWith('image/') && ct !== 'image/svg+xml') {
@@ -657,6 +658,7 @@ defineTool({
   inputSchema: jsonSchema(SITE_REF_SCHEMA, ['site']),
   async handler(args, ctx) {
     const site = await siteOf(args, ctx);
+    if (!ctx.env.R2) return { site_id: site.id, assets: [], note: 'R2 未绑定；素材列表为空' };
     const listed = await ctx.env.R2.list({ prefix: assetKey(site.id, '/'), limit: 200 });
     return {
       site_id: site.id,
@@ -674,7 +676,7 @@ defineTool({
   async handler(args, ctx) {
     const site = await siteOf(args, ctx);
     const path = normalizePath(requireString(args, 'path'));
-    await ctx.env.R2.delete(assetKey(site.id, path));
+    if (ctx.env.R2) await ctx.env.R2.delete(assetKey(site.id, path));
     await ctx.env.DB.prepare('DELETE FROM site_assets WHERE site_id = ? AND path = ?').bind(site.id, path).run().catch(() => {});
     return { site_id: site.id, path, deleted: true };
   },

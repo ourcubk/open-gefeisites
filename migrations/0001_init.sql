@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS issues (
   level TEXT NOT NULL DEFAULT 'error',  -- error(必须改) / warn(建议) / info(提醒)
   path TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL DEFAULT '',
-  where TEXT NOT NULL DEFAULT '',       -- 在哪
+  "where" TEXT NOT NULL DEFAULT '',       -- 在哪
   why TEXT NOT NULL DEFAULT '',         -- 为什么
   how TEXT NOT NULL DEFAULT '',         -- 怎么改
   status TEXT NOT NULL DEFAULT 'open',  -- open / done / verified / dismissed

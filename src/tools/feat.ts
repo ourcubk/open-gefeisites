@@ -185,6 +185,7 @@ export function registerFeatureTools(): void {
         return { site_id: site.id, media_host: false, note: '已关闭；图片改用本站 /_assets/ 同源' };
       }
       if (action === 'sync') {
+        if (!ctx.env.R2) return { site_id: site.id, media_host: false, host: `img.${site.domain}`, synced: 0, note: 'R2 未绑定；先在 Cloudflare 开通 R2 并绑定 bucket' };
         const listed = await ctx.env.R2.list({ prefix: `assets/${site.id}/`, limit: 50 });
         return { site_id: site.id, media_host: true, host: `img.${site.domain}`, synced: listed.objects.length, note: '图片桶已挂上：img.<域名> 直出 R2' };
       }

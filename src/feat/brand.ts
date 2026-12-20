@@ -197,7 +197,7 @@ export async function buildBrand(
   const keyOf = (name: string) => `brand/${site.id}/${name}`;
   const put = async (name: string, data: Uint8Array | string, contentType: string) => {
     const key = keyOf(name);
-    await env.R2.put(key, data, { httpMetadata: { contentType } });
+    if (env.R2) await env.R2.put(key, data, { httpMetadata: { contentType } });
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data).length : data.length;
     files.push({ name, path: `/_assets/${key}`, bytes, key });
   };

@@ -201,7 +201,7 @@ const CHECK = `# 体检与规则（check）
 - body_missing / body_end_missing / head_missing：layout 缺 {{@body}} / {{@body_end}} / {{@head}}
 - partial_missing：引用了不存在的 partials/<名>.html
 - jsonld_escaped：ld+json 里用 {{ }} 被转义
-- engine_name_in_theme：主题里出现引擎名字
+- engine_name_in_theme：主题里出现引擎名字（域名含 open-gefeisites/opengefeisites 的项目站自动跳过；ENGINE_NAME_CHECK=false 全局关闭）
 - design_colors_many：style.css 颜色 >12 种（info）
 - design_fonts_many：字体族 >3 种（info）
 - css_unbalanced：style.css 花括号不配对

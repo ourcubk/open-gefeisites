@@ -6,6 +6,8 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: './wrangler.toml' },
       miniflare: {
+        // 测试环境自备本地 R2（wrangler.toml 里 R2 是可选绑定，线上未开通 R2 时注释掉）
+        r2Buckets: ['R2'],
         bindings: { ALLOW_DEV_TOKEN: 'true', ADMIN_PASSWORD: 'test-password' },
       },
     }),

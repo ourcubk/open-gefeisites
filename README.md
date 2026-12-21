@@ -1,5 +1,7 @@
 # open-gefeisites
 
+> 项目官网：https://www.opengefeisites.com/ ｜ 源码仓库：https://github.com/ourcubk/open-gefeisites/
+
 > 版本状态：v0.2（完成 [docs/roadmap.md](docs/roadmap.md) 的 **P1–P12**；P6 仅实现 Stripe/PayPal/`custom` 收款适配的**协议面与幂等回调逻辑**，前端 SDK 走 `window.GF`；生态类依赖仍为可插拔适配器）。
 
 一个 Cloudflare Workers 上的 AI 建站引擎（开源实现）。一个 Worker 承载多个站点：MCP 工具供 AI 客户端调用，运营者用同一 Worker 内的后台管理站点；站点按 Host 路由访问。

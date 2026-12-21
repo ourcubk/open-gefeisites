@@ -3,6 +3,14 @@
   "version": "0.2.0",
   "private": true,
   "description": "open-gefeisites: open source AI site-building engine for Cloudflare Workers (MCP tools + render pipeline + check + publish/rollback + admin)",
+  "homepage": "https://www.opengefeisites.com/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ourcubk/open-gefeisites.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ourcubk/open-gefeisites/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",

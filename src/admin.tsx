@@ -67,7 +67,13 @@ export function createAdminApp() {
       rows.push({ ...s, pages: pg?.n ?? 0, version: meta?.version ?? 0 });
     }
     return c.html(<Layout title="站点" active="sites" env={c.env}>
-      <h1>站点</h1>
+      <div class="page-head">
+        <div>
+          <h1>站点管理</h1>
+          <p class="meta">共 {rows.length} 个站点 · 统一管理页面、主题、发布与体检</p>
+        </div>
+        <a class="btn" href="/admin/new">+ 新建站点</a>
+      </div>
       <table>
         <thead><tr><th>域名</th><th>名称</th><th>类型</th><th>状态</th><th>页面</th><th>当前版本</th><th>更新时间</th><th></th></tr></thead>
         <tbody>
@@ -75,31 +81,36 @@ export function createAdminApp() {
             <tr>
               <td><a href={`/admin/sites/${s.id}`}>{s.domain}</a></td>
               <td>{s.name}</td>
-              <td>{s.type}</td>
-              <td>{s.status}</td>
+              <td><span class="st">{s.type}</span></td>
+              <td><span class={`st st-${s.status}`}>{s.status}</span></td>
               <td>{s.pages}</td>
               <td>{s.version ? 'v' + s.version : '—'}</td>
               <td>{s.updated_at.slice(0, 19).replace('T', ' ')}</td>
-              <td><a href={`https://${s.domain}/`} target="_blank">访问</a></td>
+              <td><a href={`https://${s.domain}/`} target="_blank" rel="noopener">访问 ↗</a></td>
             </tr>
           ))}
-          {rows.length === 0 && <tr><td colSpan={8}>还没有站点。用 MCP 工具 create_site 创建，或 <a href="/admin/new">在这里新建</a>。</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={8} class="meta">还没有站点。用 MCP 工具 create_site 创建，或点击右上角「新建站点」。</td></tr>}
         </tbody>
       </table>
-      <p><a href="/admin/new">+ 新建站点</a> · <a href="/admin/tokens">令牌</a> · <a href="/admin/trash">回收站</a> · <a href="/admin/guide">引导文档</a> · <a href="/admin/logout">退出</a></p>
     </Layout>);
   });
 
   app.get('/new', async (c) => c.html(<Layout title="新建站点" active="sites" env={c.env}>
-    <h1>新建站点</h1>
-    <form method="post" action="/admin/new">
+    <div class="page-head">
+      <div>
+        <a class="back" href="/admin">← 返回站点列表</a>
+        <h1>新建站点</h1>
+        <p class="meta">创建后会自动生成新手主题与首页草稿。</p>
+      </div>
+    </div>
+    <form method="post" action="/admin/new" class="card">
       <label>域名 <input name="domain" required placeholder="example.com" /></label>
-      <label>名称 <input name="name" /></label>
+      <label>名称 <input name="name" placeholder="站点显示名称" /></label>
       <label>类型 <select name="type">
         {['content', 'tool', 'game', 'ai', 'multilingual', 'migrate'].map((t) => <option value={t}>{t}</option>)}
       </select></label>
       <label>语言 <input name="lang" value="en" /></label>
-      <button type="submit">创建</button>
+      <button type="submit">创建站点</button>
     </form>
   </Layout>));
   app.post('/new', async (c) => {
@@ -134,11 +145,16 @@ export function createAdminApp() {
     const errors = issues.filter((i) => i.level === 'error').length;
     const latest = await latestVersion(c.env.DB, site.id);
     return c.html(<Layout title={site.domain} active="sites" env={c.env}>
-      <p><a href="/admin">← 站点列表</a></p>
-      <h1>{site.domain} <small>{site.name}</small></h1>
-      <p class="meta">状态 {site.status} · 当前版本 {meta?.version ? 'v' + meta.version + '（' + meta.published_at.slice(0, 19).replace('T', ' ') + '）' : '未发布'} · 最新快照 {latest ? 'v' + latest.number : '—'}</p>
+      <a class="back" href="/admin">← 站点列表</a>
+      <div class="page-head">
+        <div>
+          <h1>{site.domain} <span class={`st st-${site.status}`}>{site.status}</span></h1>
+          <p class="meta">{site.name} · 当前版本 {meta?.version ? 'v' + meta.version + '（' + meta.published_at.slice(0, 19).replace('T', ' ') + '）' : '未发布'} · 最新快照 {latest ? 'v' + latest.number : '—'}</p>
+        </div>
+        <a class="btn" href={`/admin/sites/${site.id}/preview`} target="_blank" rel="noopener">打开预览 ↗</a>
+      </div>
       <nav class="tabs">
-        <a href={`/admin/sites/${site.id}`}>总览</a>
+        <a class="on" href={`/admin/sites/${site.id}`}>总览</a>
         <a href={`/admin/sites/${site.id}/pages`}>页面（{pages.length}）</a>
         <a href={`/admin/sites/${site.id}/theme`}>主题（{theme.length}）</a>
         <a href={`/admin/sites/${site.id}/settings`}>设置</a>
@@ -146,18 +162,24 @@ export function createAdminApp() {
         <a href={`/admin/sites/${site.id}/versions`}>发布历史</a>
         <a href={`/admin/sites/${site.id}/preview`}>预览</a>
       </nav>
+      <div class="stats">
+        <div class="stat"><span>页面</span><strong>{pages.length}</strong></div>
+        <div class="stat"><span>待办</span><strong>{issues.length}</strong></div>
+        <div class="stat"><span>必须改</span><strong class={errors ? 'bad' : ''}>{errors}</strong></div>
+        <div class="stat"><span>当前版本</span><strong>{meta?.version ? 'v' + meta.version : '—'}</strong></div>
+      </div>
       <div class="grid">
         <section><h2>待办</h2>
-          {issues.length === 0 ? <p>没有待办 🎉</p> : <ul>{issues.slice(0, 8).map((i) => <li><span class={`lv lv-${i.level}`}>{LEVEL_LABEL[i.level]}</span> {i.title} <code>{i.path}</code></li>)}</ul>}
+          {issues.length === 0 ? <p class="meta">没有待办 🎉</p> : <ul>{issues.slice(0, 8).map((i) => <li><span class={`lv lv-${i.level}`}>{LEVEL_LABEL[i.level]}</span> {i.title} <code>{i.path}</code></li>)}</ul>}
           {issues.length > 8 && <p><a href={`/admin/sites/${site.id}/check`}>查看全部 {issues.length} 条</a></p>}
         </section>
         <section><h2>快捷操作</h2>
-          <form method="post" action={`/admin/sites/${site.id}/check`}><button type="submit">运行体检</button></form>
-          <form method="post" action={`/admin/sites/${site.id}/publish`}><button type="submit">发布</button></form>
-          <p><a href={`/admin/sites/${site.id}/preview`} target="_blank">打开预览</a></p>
+          <form method="post" action={`/admin/sites/${site.id}/check`}><button type="submit" class="btn-secondary">运行体检</button></form>
+          <form method="post" action={`/admin/sites/${site.id}/publish`}><button type="submit" class="btn-success">发布</button></form>
+          <p><a href={`/admin/sites/${site.id}/preview`} target="_blank" rel="noopener">打开预览</a></p>
         </section>
         <section><h2>最近改动</h2>
-          <ul>{(await listAudit(c.env.DB, site.id, 10)).map((a) => <li><code>{a.action}</code> {a.detail} <small>{a.created_at.slice(0, 19).replace('T', ' ')}</small></li>)}</ul>
+          <ul>{(await listAudit(c.env.DB, site.id, 10)).map((a) => <li><code>{a.action}</code> {a.detail} <small class="meta">{a.created_at.slice(0, 19).replace('T', ' ')}</small></li>)}</ul>
         </section>
       </div>
     </Layout>);
@@ -262,7 +284,7 @@ export function createAdminApp() {
         <ul class="filelist">
           {files.map((f) => <li class={cur?.path === f.path ? 'on' : ''}><a href={`/admin/sites/${site.id}/theme?file=${encodeURIComponent(f.path)}`}>{f.path}</a> <small>{f.content.length}B · v{f.version}</small></li>)}
         </ul>
-        <div>
+        <div class="card">
           {cur && (
             <form method="post" action={`/admin/sites/${site.id}/theme/save`}>
               <input type="hidden" name="path" value={cur.path} />
@@ -315,7 +337,7 @@ export function createAdminApp() {
     return c.html(<SiteLayout site={site} tab="settings" env={c.env}>
       <h2>站点设置</h2>
       {saved && <p class="ok">已保存</p>}
-      <form method="post" action={`/admin/sites/${site.id}/settings/save`}>
+      <form method="post" action={`/admin/sites/${site.id}/settings/save`} class="card">
         <label>名称 <input name="name" value={site.name} /></label>
         <label>类型 <select name="type">{['content', 'tool', 'game', 'ai', 'multilingual', 'migrate'].map((t) => <option value={t} selected={site.type === t}>{t}</option>)}</select></label>
         <label>语言 <input name="lang" value={site.lang} /></label>
@@ -585,7 +607,7 @@ export function createAdminApp() {
         </tbody>
       </table>
       <h3>新建令牌</h3>
-      <form method="post" action="/admin/tokens/create">
+      <form method="post" action="/admin/tokens/create" class="card">
         <label>名称 <input name="name" required placeholder="my-ai" /></label>
         <label>权限 <select name="permission"><option value="read">read</option><option value="draft">draft</option><option value="publish">publish</option></select></label>
         <button type="submit">创建</button>
@@ -710,30 +732,68 @@ export function createAdminApp() {
 }
 
 // ---------------- JSX 组件 ----------------
+const ICONS: Record<string, string> = {
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.7 3 8.9 7 10 4-1.1 7-5.3 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>',
+  sites: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>',
+  confirm: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12a8 8 0 1 1-4.2-7"/></svg>',
+  orders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 8h6M9 12h6"/></svg>',
+  tickets: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.3A8 8 0 1 1 21 12Z"/></svg>',
+  tokens: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8 2 2-2 2 1.5 1.5-2 2L17 10l-2 2"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+  guide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5Z"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>',
+};
+function Icon(props: { name: string }) {
+  return <span class="ico" dangerouslySetInnerHTML={{ __html: ICONS[props.name] ?? '' }} />;
+}
+const NAV: { key: string; href: string; label: string; icon: string }[] = [
+  { key: 'sites', href: '/admin', label: '站点管理', icon: 'sites' },
+  { key: 'confirm', href: '/admin/confirmations', label: '待确认', icon: 'confirm' },
+  { key: 'orders', href: '/admin/orders', label: '订单', icon: 'orders' },
+  { key: 'tickets', href: '/admin/tickets', label: '工单', icon: 'tickets' },
+  { key: 'tokens', href: '/admin/tokens', label: 'MCP 令牌', icon: 'tokens' },
+  { key: 'trash', href: '/admin/trash', label: '回收站', icon: 'trash' },
+  { key: 'guide', href: '/admin/guide', label: '引导文档', icon: 'guide' },
+];
+
 function Layout(props: { title: string; active: string; env: Env; children?: unknown }) {
   return (
     <html lang="zh">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="robots" content="noindex,nofollow" />
         <title>{props.title} · open-gefeisites 后台</title>
         <style dangerouslySetInnerHTML={{ __html: ADMIN_CSS }} />
       </head>
       <body>
-        <header class="top">
-          <a class="brand" href="/admin">open-gefeisites</a>
-          <nav>
-            <a class={props.active === 'sites' ? 'on' : ''} href="/admin">站点</a>
-            <a class={props.active === 'confirm' ? 'on' : ''} href="/admin/confirmations">待确认</a>
-            <a class={props.active === 'orders' ? 'on' : ''} href="/admin/orders">订单</a>
-            <a class={props.active === 'tickets' ? 'on' : ''} href="/admin/tickets">工单</a>
-            <a class={props.active === 'tokens' ? 'on' : ''} href="/admin/tokens">令牌</a>
-            <a class={props.active === 'trash' ? 'on' : ''} href="/admin/trash">回收站</a>
-            <a class={props.active === 'guide' ? 'on' : ''} href="/admin/guide">引导</a>
-            <a href="/admin/logout">退出</a>
-          </nav>
-        </header>
-        <main>{props.children}</main>
+        <div class="shell">
+          <aside class="sidebar">
+            <a class="brand" href="/admin">
+              <span class="brand-mark"><Icon name="shield" /></span>
+              <span class="brand-text"><strong>open-gefeisites</strong><small>站点管理后台</small></span>
+            </a>
+            <nav class="side-nav">
+              <div class="nav-label">工作台</div>
+              {NAV.map((n) => (
+                <a class={props.active === n.key ? 'on' : ''} href={n.href}><Icon name={n.icon} /><span>{n.label}</span></a>
+              ))}
+            </nav>
+            <div class="side-foot">
+              <div class="secure"><span class="dot" />安全会话已启用</div>
+            </div>
+          </aside>
+          <div class="content">
+            <header class="topbar">
+              <div class="topbar-title"><Icon name="lock" /><span>{props.title}</span></div>
+              <div class="topbar-actions">
+                <span class="env-pill">管理员</span>
+                <a class="logout" href="/admin/logout">退出登录</a>
+              </div>
+            </header>
+            <main>{props.children}</main>
+          </div>
+        </div>
       </body>
     </html>
   );
@@ -745,8 +805,14 @@ function SiteLayout(props: { site: SiteRow; tab: string; env: Env; children?: un
   const link = (k: string, label: string) => <a class={tab === k ? 'on' : ''} href={`/admin/sites/${s.id}${k === 'overview' ? '' : '/' + k}`}>{label}</a>;
   return (
     <Layout title={s.domain} active="sites" env={props.env}>
-      <p><a href="/admin">← 站点列表</a></p>
-      <h1>{s.domain} <small>{s.name} · {s.type} · {s.status}</small></h1>
+      <div class="page-head">
+        <div>
+          <a class="back" href="/admin">← 返回站点列表</a>
+          <h1>{s.domain} <span class={`st st-${s.status}`}>{s.status}</span></h1>
+          <p class="meta">{s.name} · {s.type} · {s.lang}</p>
+        </div>
+        <a class="btn" href={`https://${s.domain}/`} target="_blank" rel="noopener">访问站点 ↗</a>
+      </div>
       <nav class="tabs">
         {link('overview', '总览')}
         {link('pages', '页面')}
@@ -782,15 +848,21 @@ function PageForm(props: { site: SiteRow; page: PageRow | null }) {
 function LoginPage(props: { error: string }) {
   return (
     <html lang="zh">
-      <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>登录 · open-gefeisites 后台</title><style dangerouslySetInnerHTML={{ __html: ADMIN_CSS }} /></head>
-      <body>
+      <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex,nofollow" /><title>登录 · open-gefeisites 后台</title><style dangerouslySetInnerHTML={{ __html: ADMIN_CSS }} /></head>
+      <body class="login-body">
         <main class="login">
-          <h1>open-gefeisites 后台</h1>
-          {props.error && <p class="bad">{props.error}</p>}
-          <form method="post" action="/admin/login">
-            <label>后台密码 <input type="password" name="password" required autofocus /></label>
-            <button type="submit">登录</button>
-          </form>
+          <div class="login-card">
+            <span class="login-mark"><Icon name="shield" /></span>
+            <h1>open-gefeisites</h1>
+            <p class="login-sub">站点管理后台 · 管理员登录</p>
+            {props.error && <p class="alert alert-error">{props.error}</p>}
+            <form method="post" action="/admin/login">
+              <label>后台密码 <input type="password" name="password" required autofocus placeholder="请输入后台密码" /></label>
+              <button type="submit" class="btn-block">登录</button>
+            </form>
+            <p class="login-hint">默认密码 admin；生产环境请在 wrangler secret 中设置 ADMIN_PASSWORD。</p>
+          </div>
+          <p class="login-foot">仅限授权管理员访问 · 会话 Cookie 采用 HttpOnly 保护</p>
         </main>
       </body>
     </html>
@@ -800,55 +872,190 @@ function LoginPage(props: { error: string }) {
 function ErrorPage(props: { message: string; back: string }) {
   return (
     <Layout title="出错了" active="" env={{} as Env}>
-      <h1>出错了</h1>
-      <pre class="bad">{props.message}</pre>
-      <p><a href={props.back}>← 返回</a></p>
+      <div class="page-head"><div><h1>操作未完成</h1><p class="meta">请查看下方提示并返回重试。</p></div></div>
+      <pre class="error-box">{props.message}</pre>
+      <p><a class="btn" href={props.back}>← 返回</a></p>
     </Layout>
   );
 }
 
 const ADMIN_CSS = `
-:root { --fg:#1f2328; --muted:#59636e; --bg:#ffffff; --panel:#f6f8fa; --line:#d1d9e0; --accent:#0969da; --err:#cf222e; --warn:#9a6700; --ok:#1a7f37; }
+:root {
+  --bg:#f3f5fa; --surface:#ffffff; --surface-2:#f8fafc; --panel:#f8fafc;
+  --sidebar:#0d1a2f; --fg:#0f172a; --muted:#64748b;
+  --line:#e5e9f2; --line-2:#eef2f7;
+  --accent:#2563eb; --accent-hover:#1d4ed8; --accent-soft:#eff6ff;
+  --ok:#15803d; --ok-soft:#dcfce7; --warn:#b45309; --warn-soft:#fef3c7;
+  --err:#b91c1c; --err-soft:#fee2e2; --info:#1d4ed8; --info-soft:#dbeafe;
+  --radius:12px; --shadow:0 1px 2px rgba(15,23,42,.04), 0 10px 28px -18px rgba(15,23,42,.25);
+  --font:"Inter", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
 * { box-sizing: border-box; }
-body { margin:0; font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif; color: var(--fg); background: var(--bg); }
-a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
-.top { display:flex; align-items:center; gap:24px; padding:10px 24px; border-bottom:1px solid var(--line); background:var(--panel); }
-.top .brand { font-weight:700; color:var(--fg); }
-.top nav { display:flex; gap:16px; }
-.top nav .on { font-weight:600; color:var(--fg); }
-main { max-width: 1100px; margin: 0 auto; padding: 20px 24px 80px; }
-h1 { font-size: 22px; margin: 8px 0 12px; } h1 small, h2 small, h3 small { font-weight:400; color:var(--muted); font-size:13px; }
-h2 { font-size: 17px; margin: 22px 0 10px; } h3 { font-size: 15px; margin: 18px 0 8px; }
-.meta { color: var(--muted); }
-.tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin: 10px 0 18px; flex-wrap: wrap; }
-.tabs a { padding:6px 12px; border:1px solid transparent; border-bottom:none; border-radius:6px 6px 0 0; color:var(--muted); }
-.tabs a.on { background:var(--bg); border-color:var(--line); color:var(--fg); font-weight:600; margin-bottom:-1px; }
-table { width:100%; border-collapse: collapse; margin: 8px 0 16px; }
-th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align: top; }
-th { background: var(--panel); font-weight:600; }
-code { background: var(--panel); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
-input, select, textarea, button { font: inherit; }
-label { display:block; margin: 10px 0; } label input, label select, label textarea { display:block; width:100%; margin-top:4px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); }
-label.check { display:inline-flex; gap:6px; align-items:center; margin-right:16px; } label.check input { width:auto; display:inline; margin:0; }
-button { padding:6px 14px; border:1px solid var(--line); border-radius:6px; background:var(--panel); cursor:pointer; }
-button:hover { border-color: var(--accent); } button:disabled { opacity:.5; cursor:not-allowed; }
-button.link { border:none; background:none; color:var(--accent); padding:0; }
-.btn { display:inline-block; padding:4px 12px; border:1px solid var(--line); border-radius:6px; margin-left:10px; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin:0; font: 14px/1.65 var(--font); color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); text-decoration: none; } a:hover { color: var(--accent-hover); text-decoration: underline; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid rgba(37,99,235,.45); outline-offset:2px; }
+code { font-family: var(--mono); font-size:12.5px; background:#f1f5f9; color:#334155; padding:2px 6px; border-radius:5px; }
+
+/* 整体布局：左侧导航 + 顶部栏 + 内容区 */
+.shell { display:flex; min-height:100vh; }
+.sidebar { width:232px; flex:0 0 232px; height:100vh; position:sticky; top:0; display:flex; flex-direction:column; gap:6px; padding:20px 14px; color:#cbd5e1; background:radial-gradient(120% 60% at 0% 0%, #1b3358 0%, transparent 60%), linear-gradient(180deg, #0d1a2f 0%, #0a1425 100%); border-right:1px solid rgba(148,163,184,.12); }
+.brand { display:flex; align-items:center; gap:10px; padding:4px 8px 18px; color:#fff; }
+.brand:hover { text-decoration:none; color:#fff; }
+.brand-mark { width:34px; height:34px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; color:#fff; background:linear-gradient(135deg, #3b82f6, #1d4ed8); box-shadow:0 6px 16px -6px rgba(59,130,246,.7); flex:none; }
+.brand-mark .ico, .brand-mark svg { width:19px; height:19px; }
+.brand-text { display:flex; flex-direction:column; line-height:1.25; }
+.brand-text strong { font-size:14px; letter-spacing:.2px; }
+.brand-text small { font-size:11px; color:#94a3b8; margin-top:2px; }
+.side-nav { display:flex; flex-direction:column; gap:2px; }
+.nav-label { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:#64748b; padding:10px 12px 6px; }
+.side-nav a { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:9px; color:#a9b8cc; font-size:13.5px; font-weight:500; transition:background .15s, color .15s; }
+.side-nav a:hover { background:rgba(255,255,255,.06); color:#f1f5f9; text-decoration:none; }
+.side-nav a.on { color:#fff; background:linear-gradient(90deg, rgba(59,130,246,.28), rgba(59,130,246,.08)); box-shadow:inset 0 0 0 1px rgba(96,165,250,.28); }
+.side-nav a.on .ico { color:#93c5fd; }
+.side-foot { margin-top:auto; padding:12px 10px 4px; }
+.secure { display:flex; align-items:center; gap:8px; font-size:11.5px; color:#8fa3bc; background:rgba(255,255,255,.04); border:1px solid rgba(148,163,184,.14); border-radius:9px; padding:8px 10px; }
+.dot { width:7px; height:7px; border-radius:50%; background:#22c55e; box-shadow:0 0 0 3px rgba(34,197,94,.18); flex:none; }
+.ico { display:inline-flex; width:16px; height:16px; flex:none; color:inherit; }
+.ico svg { width:16px; height:16px; display:block; }
+.content { flex:1; min-width:0; display:flex; flex-direction:column; }
+.topbar { position:sticky; top:0; z-index:20; height:56px; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:0 32px; background:rgba(243,245,250,.86); backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
+.topbar-title { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; color:#334155; }
+.topbar-title .ico { color:#64748b; }
+.topbar-actions { display:flex; align-items:center; gap:12px; }
+.env-pill { font-size:11.5px; font-weight:600; color:#1d4ed8; background:var(--info-soft); border:1px solid #bfdbfe; border-radius:999px; padding:3px 10px; }
+.logout { font-size:13px; color:#475569; padding:5px 10px; border-radius:8px; }
+.logout:hover { background:#e8edf5; color:#0f172a; text-decoration:none; }
+main { width:100%; max-width:1120px; margin:0 auto; padding:26px 32px 80px; }
+
+/* 标题与页面头部 */
+h1 { font-size:22px; line-height:1.35; margin:0 0 6px; letter-spacing:-.01em; }
+h1 small, h2 small, h3 small { font-weight:400; color:var(--muted); font-size:13px; }
+h2 { font-size:16px; margin:26px 0 12px; letter-spacing:-.005em; }
+h3 { font-size:14.5px; margin:20px 0 8px; }
+.page-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:18px; flex-wrap:wrap; }
+.page-head h1 { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.back { display:inline-block; font-size:12.5px; color:var(--muted); margin-bottom:8px; }
+.back:hover { color:var(--accent); text-decoration:none; }
+.meta { color:var(--muted); font-size:13px; }
+
+/* 标签导航 */
+.tabs { display:flex; gap:4px; flex-wrap:wrap; padding:4px; margin:0 0 22px; background:#e9eef6; border:1px solid var(--line); border-radius:11px; }
+.tabs a { padding:7px 13px; border-radius:8px; color:#5b6b82; font-size:13px; font-weight:500; }
+.tabs a:hover { color:var(--fg); background:rgba(255,255,255,.6); text-decoration:none; }
+.tabs a.on { background:var(--surface); color:var(--accent); font-weight:600; box-shadow:0 1px 2px rgba(15,23,42,.08); }
+
+/* 表格 */
+table { width:100%; border-collapse:separate; border-spacing:0; margin:12px 0 20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); overflow:hidden; }
+th, td { text-align:left; padding:11px 14px; border-bottom:1px solid var(--line-2); vertical-align:middle; font-size:13.5px; }
+th { background:var(--surface-2); color:#5b6b82; font-weight:600; font-size:12px; letter-spacing:.02em; white-space:nowrap; }
+tbody tr:last-child td { border-bottom:none; }
+tbody tr:hover td { background:#f8fafc; }
+td code { white-space:nowrap; }
+
+/* 表单与按钮 */
+input, select, textarea, button { font:inherit; }
+label { display:block; margin:14px 0; font-size:13px; font-weight:500; color:#334155; }
+label input, label select, label textarea { display:block; width:100%; margin-top:6px; padding:9px 12px; border:1px solid #d5dbe6; border-radius:8px; background:var(--surface); color:var(--fg); font-weight:400; transition:border-color .15s, box-shadow .15s; }
+label input:hover, label select:hover, label textarea:hover { border-color:#b8c2d1; }
+label input:focus, label select:focus, label textarea:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(37,99,235,.14); }
+label.check { display:inline-flex; gap:8px; align-items:center; margin:12px 18px 4px 0; font-weight:500; }
+label.check input { width:auto; display:inline; margin:0; accent-color:var(--accent); }
+textarea { font-family:var(--mono); font-size:12.5px; line-height:1.55; }
+button { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px 16px; border:1px solid var(--accent); border-radius:8px; background:var(--accent); color:#fff; font-size:13.5px; font-weight:600; cursor:pointer; box-shadow:0 1px 2px rgba(37,99,235,.2); transition:background .15s, border-color .15s; }
+button:hover { background:var(--accent-hover); border-color:var(--accent-hover); }
+button:active { transform:translateY(1px); }
+button:disabled { opacity:.5; cursor:not-allowed; transform:none; }
+button.link { border:none; background:none; color:var(--accent); padding:0; font-weight:500; box-shadow:none; }
+button.link:hover { background:none; color:var(--accent-hover); text-decoration:underline; }
+button.btn-secondary { background:var(--surface); border-color:#d5dbe6; color:#334155; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+button.btn-secondary:hover { background:var(--surface-2); border-color:#b8c2d1; }
+button.btn-success { background:#16a34a; border-color:#16a34a; box-shadow:0 1px 2px rgba(22,163,74,.2); }
+button.btn-success:hover { background:#15803d; border-color:#15803d; }
+.btn { display:inline-flex; align-items:center; gap:6px; padding:7px 13px; border:1px solid #d5dbe6; border-radius:8px; background:var(--surface); color:#334155; font-size:13px; font-weight:500; margin-left:10px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+.btn:hover { border-color:#b8c2d1; color:var(--fg); text-decoration:none; }
 .inline { display:inline; }
-.lv { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; font-weight:600; margin-right:4px; }
-.lv-error { background:#ffebe9; color:var(--err); } .lv-warn { background:#fff8c5; color:var(--warn); } .lv-info { background:#ddf4ff; color:var(--accent); }
-.lv-error::after { content:''; }
-.ok { color: var(--ok); } .bad { color: var(--err); }
-.st { font-size:12px; padding:1px 8px; border-radius:10px; background:var(--panel); }
-.st-ready { background:#dafbe1; color:var(--ok); } .st-draft { background:#fff8c5; color:var(--warn); } .st-offline { background:#ffebe9; color:var(--err); }
-.grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
-.grid section { border:1px solid var(--line); border-radius:8px; padding: 4px 16px 12px; }
-.split { display:grid; grid-template-columns: 240px 1fr; gap: 20px; }
-.filelist { list-style:none; padding:0; margin:0; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
-.filelist li { padding:8px 12px; border-bottom:1px solid var(--line); } .filelist li.on { background: var(--panel); font-weight:600; }
-textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-.preview { width:100%; height: 640px; border:1px solid var(--line); border-radius:8px; background:#fff; }
-pre.doc { background: var(--panel); padding: 12px 16px; border-radius: 8px; overflow:auto; font-size: 12.5px; white-space: pre-wrap; }
-.login { max-width: 380px; margin: 80px auto; border:1px solid var(--line); border-radius:10px; padding: 24px; }
-.summary .lv { margin-right: 10px; }
+form.inline button { padding:0; }
+
+/* 卡片与网格 */
+.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:18px 22px; box-shadow:var(--shadow); margin:12px 0 20px; }
+.card > h2:first-child, .card > h3:first-child { margin-top:0; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:20px; }
+.grid section { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px 14px; box-shadow:var(--shadow); }
+.grid section h2 { font-size:14.5px; margin:0 0 12px; padding-bottom:10px; border-bottom:1px solid var(--line-2); }
+.grid section form { margin:0 0 10px; }
+.stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:14px; margin:0 0 20px; }
+.stat { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px; box-shadow:var(--shadow); display:flex; flex-direction:column; gap:4px; }
+.stat span { font-size:12px; color:var(--muted); }
+.stat strong { font-size:22px; line-height:1.2; font-weight:700; letter-spacing:-.01em; }
+
+/* 徽章与提示 */
+.lv, .st { display:inline-flex; align-items:center; border-radius:999px; font-size:11.5px; font-weight:600; line-height:1.5; white-space:nowrap; }
+.lv { padding:2px 9px; margin-right:4px; }
+.lv-error { background:var(--err-soft); color:var(--err); }
+.lv-warn { background:var(--warn-soft); color:var(--warn); }
+.lv-info { background:var(--info-soft); color:var(--info); }
+.st { padding:2px 9px; background:#eef2f7; color:#475569; }
+.st-ready, .st-active, .st-published { background:var(--ok-soft); color:var(--ok); }
+.st-draft { background:var(--warn-soft); color:var(--warn); }
+.st-offline { background:var(--err-soft); color:var(--err); }
+.ok { color:var(--ok); } .bad { color:var(--err); }
+p.ok { background:var(--ok-soft); border:1px solid #bbf7d0; color:#166534; padding:10px 14px; border-radius:10px; margin:12px 0; font-size:13px; }
+.summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 14px; background:var(--surface); border:1px solid var(--line); border-radius:11px; box-shadow:var(--shadow); margin:12px 0 16px; }
+.summary .lv { margin-right:0; padding:4px 11px; }
+.summary strong { margin-left:auto; font-size:13px; }
+.alert { padding:10px 12px; border-radius:9px; font-size:12.5px; margin:12px 0; }
+.alert-error { background:var(--err-soft); border:1px solid #fecaca; color:#991b1b; }
+
+/* 主题文件分栏 */
+.split { display:grid; grid-template-columns:240px 1fr; gap:20px; align-items:start; }
+.filelist { list-style:none; padding:0; margin:0; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; box-shadow:var(--shadow); }
+.filelist li { padding:10px 13px; border-bottom:1px solid var(--line-2); font-size:13px; }
+.filelist li:last-child { border-bottom:none; }
+.filelist li.on { background:var(--accent-soft); box-shadow:inset 3px 0 0 var(--accent); }
+.filelist li.on a { color:var(--accent-hover); font-weight:600; }
+.filelist small { color:var(--muted); font-size:11.5px; }
+
+/* 预览、文档与错误提示 */
+.preview { width:100%; height:660px; border:1px solid var(--line); border-radius:var(--radius); background:#fff; box-shadow:var(--shadow); }
+pre.doc { background:var(--surface); border:1px solid var(--line); padding:14px 16px; border-radius:var(--radius); overflow:auto; font-size:12.5px; white-space:pre-wrap; line-height:1.6; box-shadow:var(--shadow); }
+pre.doc, pre.error-box { font-family:var(--mono); }
+.error-box { background:#fff5f5; border:1px solid #fecaca; color:#991b1b; padding:14px 16px; border-radius:11px; white-space:pre-wrap; font-size:12.5px; }
+ul { padding-left:20px; } li { margin:4px 0; }
+section { scroll-margin-top:70px; }
+
+/* 登录页 */
+.login-body { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:radial-gradient(60% 60% at 20% 10%, #1e3a64 0%, transparent 65%), radial-gradient(50% 50% at 85% 90%, #17325a 0%, transparent 60%), #0a1425; }
+.login { width:100%; max-width:400px; margin:0; padding:0; }
+.login-card { background:var(--surface); border-radius:16px; padding:34px 32px 26px; box-shadow:0 24px 70px -24px rgba(2,8,23,.7); border:1px solid rgba(255,255,255,.5); }
+.login-mark { width:44px; height:44px; border-radius:12px; display:flex; align-items:center; justify-content:center; color:#fff; background:linear-gradient(135deg, #3b82f6, #1d4ed8); box-shadow:0 10px 24px -8px rgba(59,130,246,.65); margin-bottom:16px; }
+.login-mark .ico, .login-mark svg { width:24px; height:24px; }
+.login-card h1 { font-size:21px; margin:0 0 4px; }
+.login-sub { margin:0 0 20px; color:var(--muted); font-size:13px; }
+.login-card label { margin-top:0; }
+.login-hint { margin:16px 0 0; font-size:11.5px; color:#94a3b8; line-height:1.6; }
+.login-foot { text-align:center; color:#7c8fa8; font-size:11.5px; margin:16px 0 0; }
+.btn-block { width:100%; padding:10px 16px; margin-top:4px; }
+
+/* 响应式 */
+@media (max-width: 900px) {
+  .shell { flex-direction:column; }
+  .sidebar { width:auto; flex:none; height:auto; position:static; flex-direction:row; align-items:center; gap:10px; padding:10px 14px; overflow-x:auto; }
+  .brand { padding:0 8px 0 0; flex:none; }
+  .brand-text small { display:none; }
+  .side-nav { flex-direction:row; gap:4px; flex:1; min-width:0; }
+  .side-nav a { padding:7px 10px; white-space:nowrap; }
+  .nav-label, .side-foot { display:none; }
+  .topbar { padding:0 18px; }
+  main { padding:20px 18px 64px; }
+  .split { grid-template-columns:1fr; }
+}
+@media (max-width: 640px) {
+  .brand-text { display:none; }
+  .topbar-title { display:none; }
+  table { display:block; overflow-x:auto; white-space:nowrap; }
+  th, td { white-space:nowrap; }
+  .summary strong { margin-left:0; }
+}
 `;

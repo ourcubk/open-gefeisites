@@ -696,7 +696,10 @@ defineTool({
     const site = await siteOf(args, ctx);
     const path = normalizePath(optionalString(args, 'path', '/'));
     const exp = Date.now() + PREVIEW_TTL_MS;
-    const secret = ctx.env.ADMIN_PASSWORD || 'open-gefeisites-dev-secret';
+    const secret = ctx.env.ADMIN_PASSWORD;
+    if (!secret) {
+      throw new ToolError('internal_error', '未配置 ADMIN_PASSWORD，无法生成预览签名', '请在 .env 中设置 ADMIN_PASSWORD 后执行 npm run deploy。');
+    }
     const sig = await signPreview(secret, site.id, path, exp);
     const origin = ctx.env.PREVIEW_ORIGIN || '';
     const url = origin

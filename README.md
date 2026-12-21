@@ -27,33 +27,50 @@
 ```bash
 npm install
 
-# 1. 创建资源配置（首次）：把输出的 id 填进 wrangler.toml
+# 1. 创建资源配置（首次）：把输出的 id 填进 .env（参考 .env.example）
 npx wrangler d1 create open-gefeisites
 npx wrangler kv namespace create KV
 npx wrangler r2 bucket create open-gefeisites-assets
 
-# 2. 初始化 D1 表结构
+# 2. 准备环境变量：复制 .env.example 为 .env，填写 ADMIN_PASSWORD 与资源 ID
+cp .env.example .env
+
+# 3. 初始化 D1 表结构
 npx wrangler d1 execute open-gefeisites --remote --file=./migrations/0001_init.sql
 
-# 3. 本地开发
+# 4. 本地开发（自动读取 .env）
 npm run db:local
 npm run dev
 
-# 4. 部署
-npx wrangler deploy
+# 5. 部署（校验 ADMIN_PASSWORD 与资源 ID，并同步运行参数到 Worker secrets）
+npm run deploy
 ```
 
-### wrangler.toml 关键项
+### 环境变量（.env）
 
-| 绑定 / 变量 | 说明 |
+运行参数与资源 ID 都放在 `.env`（已被 git 忽略，勿提交），参数清单见 `.env.example`：
+
+| 变量 | 说明 |
+| --- | --- |
+| `ADMIN_PASSWORD` | **必填**。后台登录密码 + 预览签名密钥；未设置时 `npm run deploy` 直接失败，Worker 后台与预览也会拒绝服务（不再有默认密码） |
+| `D1_DATABASE_ID` | **必填（部署时）**。D1 数据库 ID，用于 `npm run deploy` 渲染 [wrangler.toml](wrangler.toml) 占位符 |
+| `KV_NAMESPACE_ID` | **必填（部署时）**。KV 命名空间 ID，同上 |
+| `ADMIN_PATH` | 后台路径前缀，默认 `/admin`（可改名） |
+| `PREVIEW_ORIGIN` | 预览独立源，留空用当前 origin + `/__preview` |
+| `DEFAULT_DOMAIN` | 默认主域名（workers.dev 或自定义域） |
+| `ENGINE_VERSION` | 引擎版本（`get_guide` 开头会写明） |
+| `ENGINE_NAME_CHECK` | 引擎名体检开关，默认 `true` |
+| `ALLOW_DEV_TOKEN` | 仅本地/测试：`true` 时可用 `Authorization: Bearer dev-token`（publish 权限）；部署脚本不会上传 |
+
+`wrangler.toml` 中的资源 ID 是占位符（`__D1_DATABASE_ID__` / `__KV_NAMESPACE_ID__`）：本地 `npm run dev` 与测试直接用占位符走 miniflare；`npm run deploy` 会用 `.env` 里的真实 ID 临时渲染配置并部署。
+
+### 绑定
+
+| 绑定 | 说明 |
 | --- | --- |
 | `DB` (D1) | 元数据：sites / pages / theme_files / versions / issues / tokens / trash / audit_log |
 | `KV` | 大站版本快照分块（单块 512KB，key `snap:<siteId>:v<N>:<i>`） |
 | `R2` | 素材存储（v0.1 预留绑定） |
-| `ADMIN_PATH` | 后台路径前缀，默认 `/admin`（可改名） |
-| `ADMIN_PASSWORD` | 后台登录密码 + 预览签名密钥（建议 `wrangler secret put ADMIN_PASSWORD`；未设置时开发默认 `open-gefeisites-dev-secret`） |
-| `PREVIEW_ORIGIN` | 预览独立源，留空用当前 origin + `/__preview` |
-| `ALLOW_DEV_TOKEN` | 仅本地/测试：`true` 时可用 `Authorization: Bearer dev-token`（publish 权限） |
 
 ## 接入 MCP 客户端（Claude Code / Codex / Cursor 等）
 
@@ -118,7 +135,7 @@ npx wrangler d1 execute open-gefeisites --remote --file=./migrations/0002_v02.sq
 
 ## 后台
 
-访问 `https://<你的-worker>/admin`，用 `ADMIN_PASSWORD` 登录（测试/本地默认 `test-password` 仅限测试注入）。页面包括：
+访问 `https://<你的-worker>/admin`，用 `.env` 中的 `ADMIN_PASSWORD` 登录（未设置时后台与预览直接返回 503；测试注入的 `test-password` 仅限测试）。页面包括：
 
 - 站点列表 / 新建站点
 - 站点详情：页面、主题文件、设置、体检、待办、发布历史（含回滚）、预览链接
@@ -177,6 +194,8 @@ src/
   types.ts          类型与常量
 migrations/0001_init.sql
 test/               vitest 测试
+scripts/
+  deploy.mjs        部署入口：校验 ADMIN_PASSWORD、渲染资源 ID、同步 secrets
 ```
 
 ## 数据模型

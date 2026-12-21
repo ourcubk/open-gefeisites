@@ -466,7 +466,7 @@ describe('建站主干链路', () => {
     // 过期：换一个过去的时间 + 用同样签名（验签要同时校验时间）
     const { signPreview } = await import('../src/publish');
     const oldExp = Date.now() - 1000;
-    const oldSig = await signPreview(E.ADMIN_PASSWORD || 'open-gefeisites-dev-secret', siteId, '/', oldExp);
+    const oldSig = await signPreview(E.ADMIN_PASSWORD!, siteId, '/', oldExp);
     const expired = await siteRequest('prev.test', `/__preview/${siteId}/?exp=${oldExp}&sig=${oldSig}`);
     expect(expired.status).toBe(403);
     expect(await expired.text()).toContain('过期');

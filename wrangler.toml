@@ -4,18 +4,10 @@ compatibility_date = "2026-08-15"
 compatibility_flags = ["nodejs_compat"]
 
 # 一个 Worker 承载所有网站：按 Host 路由站点；/admin 是后台，/mcp 是 MCP 端点。
-[vars]
-# 后台访问地址路径前缀（可改名，对应日志里「换后台地址」）
-ADMIN_PATH = "/admin"
-# 预览独立源（沙箱隔离）；留空时用当前请求的 origin + /__preview
-PREVIEW_ORIGIN = ""
-# 默认主域名（workers.dev 或自定义域）
-DEFAULT_DOMAIN = ""
-# 引擎版本（get_guide 开头会写明）
-ENGINE_VERSION = "0.2.0"
-# 引擎名体检开关：默认 true（页面/主题/llms/settings 出现 gefeisites 等会拦发布）；
-# 设为 false 全局关闭。域名包含 open-gefeisites / opengefeisites 的项目站会自动跳过。
-ENGINE_NAME_CHECK = "true"
+# 运行参数（ADMIN_PASSWORD / ADMIN_PATH / PREVIEW_ORIGIN / DEFAULT_DOMAIN / ENGINE_VERSION /
+# ENGINE_NAME_CHECK）与资源 ID 都放在 .env 中（见 .env.example）。
+# 本文件里的 __D1_DATABASE_ID__ / __KV_NAMESPACE_ID__ 是占位符，由 `npm run deploy` 从 .env 渲染后部署；
+# 本地 `npm run dev` / 测试直接使用占位符（miniflare 本地模拟，不需要真实 ID）。
 
 # 定时任务（P8/P10/P13）：整点跑一次 IndexNow 补推 + 实验自动倒量；UTC 01:00 额外巡检与周报
 [triggers]

@@ -13,6 +13,5 @@ services:
       - .:/app
     environment:
       - WRANGLER_SEND_METRICS=false
-      - ADMIN_PASSWORD=open-gefeisites-dev-password
-      - ALLOW_DEV_TOKEN=true
+      # 运行参数（ADMIN_PASSWORD / ALLOW_DEV_TOKEN 等）从 .env 读取，见 .env.example
     restart: unless-stopped

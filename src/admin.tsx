@@ -18,7 +18,7 @@ export function createAdminApp() {
 
   // ---------- 登录：密码（ADMIN_PASSWORD 或后台 secret）→ cookie = sha256(password + salt) ----------
   const COOKIE = 'ogf_admin';
-  const adminPassword = (env: Env): string => env.ADMIN_PASSWORD || 'admin';
+  const adminPassword = (env: Env): string => env.ADMIN_PASSWORD || '';
   async function cookieValue(env: Env): Promise<string> {
     return (await sha256Hex('ogf-admin:' + adminPassword(env))).slice(0, 32);
   }
@@ -32,6 +32,9 @@ export function createAdminApp() {
   }
 
   app.use('*', async (c, next) => {
+    if (!c.env.ADMIN_PASSWORD) {
+      return c.text('ADMIN_PASSWORD 未设置，后台已禁用。请在 .env 中配置后执行 npm run deploy。', 503);
+    }
     const path = c.req.path.replace(/^\/admin/, '') || '/';
     if (path === '/login' || path === '/logout') return next();
     if (!(await isLoggedIn(c))) {
@@ -50,7 +53,7 @@ export function createAdminApp() {
       c.header('set-cookie', `${COOKIE}=${v}; Path=/admin; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 14}`);
       return c.redirect('/admin');
     }
-    return c.html(<LoginPage error="密码不对（默认是 admin；生产请在 wrangler secret 设置 ADMIN_PASSWORD）" />, 401);
+    return c.html(<LoginPage error="密码不对" />, 401);
   });
   app.get('/logout', (c) => {
     c.header('set-cookie', `${COOKIE}=; Path=/admin; HttpOnly; Max-Age=0`);
@@ -533,7 +536,7 @@ export function createAdminApp() {
       } catch (e) { err = e instanceof Error ? e.message : String(e); }
     }
     const exp = Date.now() + PREVIEW_TTL_MS;
-    const sig = await signPreview(c.env.ADMIN_PASSWORD || 'open-gefeisites-dev-secret', site.id, '/', exp);
+    const sig = await signPreview(adminPassword(c.env), site.id, '/', exp);
     return c.html(<Layout title={'预览 · ' + site.domain} active="sites" env={c.env}>
       <p><a href={`/admin/sites/${site.id}`}>← {site.domain}</a></p>
       <h1>预览（草稿状态）</h1>
@@ -860,7 +863,7 @@ function LoginPage(props: { error: string }) {
               <label>后台密码 <input type="password" name="password" required autofocus placeholder="请输入后台密码" /></label>
               <button type="submit" class="btn-block">登录</button>
             </form>
-            <p class="login-hint">默认密码 admin；生产环境请在 wrangler secret 中设置 ADMIN_PASSWORD。</p>
+            <p class="login-hint">后台密码由环境变量 ADMIN_PASSWORD 提供（见 .env）。</p>
           </div>
           <p class="login-foot">仅限授权管理员访问 · 会话 Cookie 采用 HttpOnly 保护</p>
         </main>

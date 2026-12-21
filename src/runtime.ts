@@ -148,7 +148,10 @@ export async function handleSiteRequest(request: Request, env: Env, opts: { prev
     const innerPath = m[2] || '/';
     const exp = Number(url.searchParams.get('exp') ?? 0);
     const sig = url.searchParams.get('sig') ?? '';
-    const secret = previewSecret(env);
+    const secret = env.ADMIN_PASSWORD;
+    if (!secret) {
+      return new Response('预览不可用：未配置 ADMIN_PASSWORD', { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    }
     const v = await verifyPreview(secret, siteId, innerPath, exp, sig);
     if (!v.ok) {
       const msg = v.reason === 'expired' ? '预览链接已过期（有效期 1 小时），请重新调用 preview 获取' : '预览链接签名无效';
@@ -683,10 +686,6 @@ async function handleGrowthApi(request: Request, env: Env, site: SiteRow, settin
     const status = (e as { code?: string }).code === 'forbidden' ? 403 : (e as { code?: string }).code === 'bad_input' ? 400 : 500;
     return json({ error: e instanceof Error ? e.message : String(e), code: (e as { code?: string }).code ?? 'error' }, status);
   }
-}
-
-function previewSecret(env: Env): string {
-  return env.ADMIN_PASSWORD || 'open-gefeisites-dev-secret';
 }
 
 async function servePreviewPage(env: Env, site: SiteRow, settings: Record<string, unknown>, innerPath: string, url: URL): Promise<Response> {

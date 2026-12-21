@@ -2,7 +2,7 @@
 
 > 基线：`v0.1.0`（26 个 MCP 工具，覆盖建站主干闭环）→ **v0.2.0 已落地 P1–P12**（76 个 MCP 工具；2 个测试文件 63 用例 + 守卫 4 用例）
 > 对照依据：gefeisites 公开信息
-> 原则：基于公开信息独立实现**功能与契约**；gfeisites 依赖的生态产品（Web.Cafe / PVUV / PVEarn / SEO Agent / Spaceship）一律做成**可插拔适配器**，默认关闭或内置替代，不绑定。
+> 原则：基于公开信息独立实现**功能与契约**；gefeisites 依赖的生态产品（Web.Cafe / PVUV / PVEarn / SEO Agent / Spaceship）一律做成**可插拔适配器**，默认关闭或内置替代，不绑定。
 > 说明：P1–P12 任务已全部勾选；部分依赖真实第三方服务的项（Stripe/PayPal 真实 API、SeeAPI 审图、Durable Object 真实绑定、cron 发送提醒等）按「协议面 + 可 mock」实现，详见 README「v0.2 范围」。
 
 ---
